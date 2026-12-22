@@ -66,7 +66,7 @@ func (d *SftpDriver) GetConfig() *sftpd.Config {
 func (d *SftpDriver) GetFileSystem(sc *ssh.ServerConn) (sftpd.FileSystem, error) {
 	userObj, err := op.GetUserByName(sc.User())
 	if err != nil {
-		return nil, protocolAuthError(err)
+		return nil, err
 	}
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, conf.UserKey, userObj)
@@ -85,8 +85,7 @@ func (d *SftpDriver) NoClientAuth(conn ssh.ConnMetadata) (*ssh.Permissions, erro
 	}
 	guest, err := op.GetGuest()
 	if err != nil {
-		utils.Log.Errorf("sftp guest auth failed: %+v", err)
-		return nil, protocolAuthError(err)
+		return nil, err
 	}
 	if guest.Disabled || !guest.CanFTPAccess() {
 		return nil, errors.New("user is not allowed to access via SFTP")
@@ -108,18 +107,12 @@ func (d *SftpDriver) PasswordAuth(conn ssh.ConnMetadata, password []byte) (*ssh.
 		if err != nil && setting.GetBool(conf.LdapLoginEnabled) && userObj.AllowLdap {
 			err = common.HandleLdapLogin(conn.User(), pass)
 		}
-	} else if canLdapAutoRegister(err) && setting.GetBool(conf.LdapLoginEnabled) && model.CanFTPAccess(int32(setting.GetInt(conf.LdapDefaultPermission, 0))) {
+	} else if setting.GetBool(conf.LdapLoginEnabled) && model.CanFTPAccess(int32(setting.GetInt(conf.LdapDefaultPermission, 0))) {
 		userObj, err = tryLdapLoginAndRegister(conn.User(), pass)
 	}
 	if err != nil {
-		failure := common.ClassifyAuthError(err)
-		if failure.CountAsAuthFailure {
-			model.LoginCache.Set(ip, count+1)
-		}
-		if failure.Code >= 500 {
-			utils.Log.Errorf("sftp auth failed: %+v", err)
-		}
-		return nil, protocolAuthError(err)
+		model.LoginCache.Set(ip, count+1)
+		return nil, err
 	}
 	if userObj.Disabled || !userObj.CanFTPAccess() {
 		model.LoginCache.Set(ip, count+1)
@@ -132,15 +125,14 @@ func (d *SftpDriver) PasswordAuth(conn ssh.ConnMetadata, password []byte) (*ssh.
 func (d *SftpDriver) PublicKeyAuth(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 	userObj, err := op.GetUserByName(conn.User())
 	if err != nil {
-		return nil, protocolAuthError(err)
+		return nil, err
 	}
 	if userObj.Disabled || !userObj.CanFTPAccess() {
 		return nil, errors.New("user is not allowed to access via SFTP")
 	}
 	keys, _, err := op.GetSSHPublicKeyByUserId(userObj.ID, 1, -1)
 	if err != nil {
-		utils.Log.Errorf("sftp public key lookup failed: %+v", err)
-		return nil, protocolAuthError(err)
+		return nil, err
 	}
 	marshal := string(key.Marshal())
 	for _, sk := range keys {

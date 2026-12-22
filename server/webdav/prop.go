@@ -17,7 +17,6 @@ import (
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
-	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
@@ -173,9 +172,9 @@ var liveProps = map[xml.Name]struct {
 // TODO(nigeltao) merge props and allprop?
 
 // Props returns the status of the properties named pnames for resource name.
-func props(ctx context.Context, ls LockSystem, name string, fi model.Obj, pnames []xml.Name) ([]Propstat, error) {
+func props(tx *gorm.DB, ctx context.Context, ls LockSystem, name string, fi model.Obj, pnames []xml.Name) ([]Propstat, error) {
 	isDir := fi.IsDir()
-	deadProps, err := getDeadProps(ctx, name)
+	deadProps, err := getDeadProps(tx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -200,9 +199,9 @@ func props(ctx context.Context, ls LockSystem, name string, fi model.Obj, pnames
 }
 
 // Propnames returns the property names defined for resource name.
-func propnames(ctx context.Context, name string, fi model.Obj) ([]xml.Name, error) {
+func propnames(tx *gorm.DB, name string, fi model.Obj) ([]xml.Name, error) {
 	isDir := fi.IsDir()
-	deadProps, err := getDeadProps(ctx, name)
+	deadProps, err := getDeadProps(tx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -219,8 +218,8 @@ func propnames(ctx context.Context, name string, fi model.Obj) ([]xml.Name, erro
 }
 
 // Allprop returns the properties defined for resource name and the properties named in include.
-func allprop(ctx context.Context, ls LockSystem, name string, fi model.Obj, include []xml.Name) ([]Propstat, error) {
-	pnames, err := propnames(ctx, name, fi)
+func allprop(tx *gorm.DB, ctx context.Context, ls LockSystem, name string, fi model.Obj, include []xml.Name) ([]Propstat, error) {
+	pnames, err := propnames(tx, name, fi)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +232,7 @@ func allprop(ctx context.Context, ls LockSystem, name string, fi model.Obj, incl
 			pnames = append(pnames, pn)
 		}
 	}
-	return props(ctx, ls, name, fi, pnames)
+	return props(tx, ctx, ls, name, fi, pnames)
 }
 
 // Patch patches the properties of resource name.
@@ -296,7 +295,7 @@ loop:
 			}
 			return nil
 		})
-		if err == nil || !errs.IsDatabaseBusy(err) {
+		if err == nil || !strings.Contains(err.Error(), "database is locked") {
 			break
 		}
 		time.Sleep(time.Duration(attempt+1) * 20 * time.Millisecond)
@@ -307,16 +306,12 @@ loop:
 	return []Propstat{pstat}, nil
 }
 
-func getDeadProps(ctx context.Context, path string) (map[xml.Name]Property, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	database := db.GetDb()
-	if database == nil {
-		return nil, errors.New("webdav property database is not initialized")
-	}
+func getDeadProps(tx *gorm.DB, path string) (map[xml.Name]Property, error) {
 	var rows []model.WebDAVProperty
-	if err := database.WithContext(ctx).Where("path = ?", path).Find(&rows).Error; err != nil {
+	if tx == nil {
+		return nil, errors.New("webdav property transaction is not initialized")
+	}
+	if err := tx.Where("path = ?", path).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	props := make(map[xml.Name]Property, len(rows))
@@ -331,26 +326,23 @@ func getDeadProps(ctx context.Context, path string) (map[xml.Name]Property, erro
 }
 
 func withDeadPropsTransaction(ctx context.Context, fn func(*gorm.DB) error) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	database := db.GetDb()
 	if database == nil {
 		return errors.New("webdav property database is not initialized")
 	}
-	return database.Transaction(func(tx *gorm.DB) error {
+	var transaction *gorm.DB
+	err := database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		transaction = tx
 		var probe int
-		if err := tx.WithContext(ctx).Raw("SELECT 1").Scan(&probe).Error; err != nil {
+		if err := tx.Raw("SELECT 1").Scan(&probe).Error; err != nil {
 			return err
 		}
-		if err := fn(tx.WithContext(ctx)); err != nil {
-			return err
-		}
-		return ctx.Err()
+		return fn(tx)
 	})
+	if err != nil && transaction != nil {
+		_ = transaction.Rollback().Error
+	}
+	return err
 }
 
 func escapeXML(s string) string {

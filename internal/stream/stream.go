@@ -279,7 +279,6 @@ func (ss *SeekableStream) RangeRead(httpRange http_range.Range) (io.Reader, erro
 		if err != nil {
 			return nil, err
 		}
-		rc = utils.NewReadCloser(rc, sync.OnceValue(rc.Close))
 		ss.Add(rc)
 		return rc, nil
 	}
@@ -299,12 +298,12 @@ func (ss *SeekableStream) generateReader() error {
 		if ss.rangeReader == nil {
 			return fmt.Errorf("illegal seekableStream")
 		}
-		rc, err := NewResumableReader(ss.Ctx, ss.rangeReader, ss.GetSize())
+		rc, err := ss.rangeReader.RangeRead(ss.Ctx, http_range.Range{Length: -1})
 		if err != nil {
 			return err
 		}
-		ss.Reader = rc
 		ss.Add(rc)
+		ss.Reader = rc
 	}
 	return nil
 }
@@ -378,21 +377,19 @@ type orderedReaders struct {
 
 func (o *orderedReaders) store(off int64, r io.Reader) {
 	o.mu.Lock()
-	previous, ok := o.m[off]
-	if !ok {
-		if o.m == nil {
-			o.m = make(map[int64]io.Reader)
-		}
-		i := sort.Search(len(o.keys), func(i int) bool { return o.keys[i] >= off })
-		o.keys = append(o.keys, 0)
-		copy(o.keys[i+1:], o.keys[i:])
-		o.keys[i] = off
+	defer o.mu.Unlock()
+	if _, ok := o.m[off]; ok {
+		o.m[off] = r
+		return
 	}
+	if o.m == nil {
+		o.m = make(map[int64]io.Reader)
+	}
+	i := sort.Search(len(o.keys), func(i int) bool { return o.keys[i] >= off })
+	o.keys = append(o.keys, 0)
+	copy(o.keys[i+1:], o.keys[i:])
+	o.keys[i] = off
 	o.m[off] = r
-	o.mu.Unlock()
-	if c, ok := previous.(io.Closer); ok {
-		_ = c.Close()
-	}
 }
 
 func (o *orderedReaders) takeExact(off int64) (io.Reader, bool) {
@@ -496,8 +493,7 @@ func NewReadAtSeeker(ss *SeekableStream, offset int64, forceRange ...bool) (mode
 		}
 		r.readers.store(offset, reader)
 	} else {
-		// Borrow the stream without closing it when a cached reader is discarded.
-		r.readers.store(0, struct{ io.Reader }{ss})
+		r.readers.store(0, ss)
 	}
 	return r, nil
 }
@@ -523,9 +519,6 @@ func (r *RangeReadReadAtSeeker) getReaderAtOffset(off int64) (io.Reader, error) 
 		if cur+n == off {
 			return rr, nil
 		}
-		if c, ok := rr.(io.Closer); ok {
-			_ = c.Close()
-		}
 	}
 	reader, err := r.ss.RangeRead(http_range.Range{Start: off, Length: -1})
 	if err != nil {
@@ -547,13 +540,12 @@ func (r *RangeReadReadAtSeeker) ReadAt(p []byte, off int64) (n int, err error) {
 		return 0, err
 	}
 	n, err = io.ReadFull(rr, p)
-	if err == nil {
-		r.readers.store(off+int64(n), rr)
-	} else {
-		if c, ok := rr.(io.Closer); ok {
-			_ = c.Close()
-		}
-		if err == io.ErrUnexpectedEOF {
+	if n > 0 {
+		off += int64(n)
+		switch err {
+		case nil:
+			r.readers.store(off, rr)
+		case io.ErrUnexpectedEOF:
 			err = io.EOF
 		}
 	}

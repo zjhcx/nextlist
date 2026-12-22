@@ -96,21 +96,18 @@ type ArchiveDecompressArgs struct {
 }
 
 type SharingListArgs struct {
-	Refresh  bool
-	Pwd      string
-	ClientIP string
+	Refresh bool
+	Pwd     string
 }
 
 type SharingArchiveMetaArgs struct {
 	ArchiveMetaArgs
-	Pwd      string
-	ClientIP string
+	Pwd string
 }
 
 type SharingArchiveListArgs struct {
 	ArchiveListArgs
-	Pwd      string
-	ClientIP string
+	Pwd string
 }
 
 type SharingLinkArgs struct {

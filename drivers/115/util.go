@@ -16,8 +16,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"errors"
+
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
+	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	netutil "github.com/OpenListTeam/OpenList/v4/internal/net"
 	"github.com/OpenListTeam/OpenList/v4/pkg/http_range"
@@ -25,7 +28,6 @@ import (
 	cipher "github.com/SheltonZhu/115driver/pkg/crypto/ec115"
 	driver115 "github.com/SheltonZhu/115driver/pkg/driver"
 	"github.com/aliyun/aliyun-oss-go-sdk/oss"
-	"github.com/pkg/errors"
 )
 
 // var UserAgent = driver115.UA115Browser
@@ -44,13 +46,13 @@ func (d *Pan115) login() error {
 			UID: d.QRCodeToken,
 		}
 		if cr, err = d.client.QRCodeLoginWithApp(s, driver115.LoginApp(d.QRCodeSource)); err != nil {
-			return errors.Wrap(err, "failed to login by qrcode")
+			return errs.Wrap(err, "failed to login by qrcode")
 		}
 		d.Cookie = fmt.Sprintf("UID=%s;CID=%s;SEID=%s;KID=%s", cr.UID, cr.CID, cr.SEID, cr.KID)
 		d.QRCodeToken = ""
 	} else if d.Cookie != "" {
 		if err = cr.FromCookie(d.Cookie); err != nil {
-			return errors.Wrap(err, "failed to login by cookies")
+			return errs.Wrap(err, "failed to login by cookies")
 		}
 		d.client.ImportCredential(cr)
 	} else {
@@ -141,7 +143,6 @@ func (d *Pan115) rapidUpload(fileSize int64, fileName, dirID, preID, fileID stri
 	form.Set("sig", d.client.GenerateSignature(fileID, target))
 
 	signKey, signVal := "", ""
-	decryptRetryCount := 0
 	for retry := true; retry; {
 		t := driver115.NowMilli()
 
@@ -173,16 +174,11 @@ func (d *Pan115) rapidUpload(fileSize int64, fileName, dirID, preID, fileID stri
 			return nil, err
 		}
 		data := resp.RawBody()
+		defer data.Close()
 		if bodyBytes, err = io.ReadAll(data); err != nil {
-			_ = data.Close()
 			return nil, err
 		}
-		_ = data.Close()
 		if decrypted, err = ecdhCipher.Decrypt(bodyBytes); err != nil {
-			decryptRetryCount++
-			if decryptRetryCount < 3 {
-				continue
-			}
 			return nil, err
 		}
 		if err = driver115.CheckErr(json.Unmarshal(decrypted, &result), &result, resp); err != nil {
@@ -303,9 +299,6 @@ func (d *Pan115) UploadByMultipart(ctx context.Context, params *driver115.Upload
 	defer ticker.Stop()
 	// 设置超时
 	timeout := time.NewTimer(options.Timeout)
-	uploadCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	defer timeout.Stop()
 
 	if chunks, err = SplitFile(fileSize); err != nil {
 		return nil, err
@@ -314,190 +307,98 @@ func (d *Pan115) UploadByMultipart(ctx context.Context, params *driver115.Upload
 	if imur, err = bucket.InitiateMultipartUpload(params.Object,
 		oss.SetHeader(driver115.OssSecurityTokenHeaderName, ossToken.SecurityToken),
 		oss.UserAgentHeader(driver115.OSSUserAgent),
-		oss.EnableSha1(), oss.Sequential(), oss.WithContext(uploadCtx),
+		oss.EnableSha1(), oss.Sequential(),
 	); err != nil {
 		return nil, err
 	}
 
-	chunksCh := make(chan oss.FileChunk)
-	errCh := make(chan error, 1)
-	uploadedPartsCh := make(chan oss.UploadPart)
-	producerDone := make(chan struct{})
-	workersDone := make(chan struct{})
-	partsDone := make(chan struct{})
-	workerWG := sync.WaitGroup{}
-	workerWG.Add(options.ThreadsNum)
-	var tokenMu sync.RWMutex
+	wg := sync.WaitGroup{}
+	wg.Add(len(chunks))
 
-	reportErr := func(e error) {
-		if e == nil {
-			return
-		}
-		select {
-		case errCh <- e:
-		default:
-		}
-		cancel()
-	}
+	chunksCh := make(chan oss.FileChunk)
+	errCh := make(chan error)
+	UploadedPartsCh := make(chan oss.UploadPart)
+	quit := make(chan struct{})
 
 	// producer
+	go chunksProducer(chunksCh, chunks)
 	go func() {
-		defer close(producerDone)
-		defer close(chunksCh)
-		for _, chunk := range chunks {
-			select {
-			case chunksCh <- chunk:
-			case <-uploadCtx.Done():
-				return
-			}
-		}
+		wg.Wait()
+		quit <- struct{}{}
 	}()
 
 	completedNum := atomic.Int32{}
 	// consumers
 	for i := 0; i < options.ThreadsNum; i++ {
-		go func() {
-			defer workerWG.Done()
+		go func(threadId int) {
 			defer func() {
 				if r := recover(); r != nil {
-					reportErr(fmt.Errorf("recovered in %v", r))
+					errCh <- fmt.Errorf("recovered in %v", r)
 				}
 			}()
-			for {
-				var chunk oss.FileChunk
-				var ok bool
-				select {
-				case chunk, ok = <-chunksCh:
-					if !ok {
-						return
-					}
-				case <-uploadCtx.Done():
-					return
-				}
-
-				var part oss.UploadPart
-				var partErr error
+			for chunk := range chunksCh {
+				var part oss.UploadPart // 出现错误就继续尝试，共尝试3次
 				for retry := 0; retry < 3; retry++ {
-					if uploadCtx.Err() != nil {
-						return
+					if utils.IsCanceled(ctx) {
+						err = ctx.Err()
+						break
+					}
+					select {
+					case <-ticker.C:
+						if ossToken, err = d.client.GetOSSToken(); err != nil { // 到时重新获取ossToken
+							errCh <- errs.Wrap(err, "刷新token时出现错误")
+						}
+					default:
 					}
 					buf := make([]byte, chunk.Size)
-					if _, partErr = tmpF.ReadAt(buf, chunk.Offset); partErr != nil && !errors.Is(partErr, io.EOF) {
+					if _, err = tmpF.ReadAt(buf, chunk.Offset); err != nil && !errors.Is(err, io.EOF) {
 						continue
 					}
-					tokenMu.RLock()
-					currentToken := ossToken
-					tokenMu.RUnlock()
-					if part, partErr = bucket.UploadPart(imur, driver.NewLimitedUploadStream(uploadCtx, bytes.NewReader(buf)),
-						chunk.Size, chunk.Number, append(driver115.OssOption(params, currentToken), oss.WithContext(uploadCtx))...); partErr == nil {
+					if part, err = bucket.UploadPart(imur, driver.NewLimitedUploadStream(ctx, bytes.NewReader(buf)),
+						chunk.Size, chunk.Number, driver115.OssOption(params, ossToken)...); err == nil {
 						break
 					}
 				}
-				if partErr != nil {
-					reportErr(errors.Wrap(partErr, fmt.Sprintf("上传 %s 的第%d个分片时出现错误：%v", s.GetName(), chunk.Number, partErr)))
-					return
+				if err != nil {
+					errCh <- errs.Wrap(err, fmt.Sprintf("上传 %s 的第%d个分片时出现错误：%v", s.GetName(), chunk.Number, err))
+				} else {
+					num := completedNum.Add(1)
+					up(float64(num) * 100.0 / float64(len(chunks)))
 				}
-				num := completedNum.Add(1)
-				up(float64(num) * 100.0 / float64(len(chunks)))
-				select {
-				case uploadedPartsCh <- part:
-				case <-uploadCtx.Done():
-					return
-				}
+				UploadedPartsCh <- part
 			}
-		}()
+		}(i)
 	}
 
 	go func() {
-		workerWG.Wait()
-		close(uploadedPartsCh)
-		close(workersDone)
-	}()
-	go func() {
-		defer close(partsDone)
-		for part := range uploadedPartsCh {
+		for part := range UploadedPartsCh {
 			parts = append(parts, part)
+			wg.Done()
 		}
 	}()
-
-	var uploadErr error
 LOOP:
 	for {
 		select {
-		case uploadErr = <-errCh:
-			break LOOP
-		case <-ctx.Done():
-			select {
-			case uploadErr = <-errCh:
-			default:
-				uploadErr = ctx.Err()
-			}
-			cancel()
-			break LOOP
 		case <-ticker.C:
 			// 到时重新获取ossToken
-			currentToken, tokenErr := d.client.GetOSSToken()
-			if tokenErr != nil {
-				select {
-				case uploadErr = <-errCh:
-				default:
-					uploadErr = tokenErr
-				}
-				cancel()
-				break LOOP
+			if ossToken, err = d.client.GetOSSToken(); err != nil {
+				return nil, err
 			}
-			tokenMu.Lock()
-			ossToken = currentToken
-			tokenMu.Unlock()
+		case <-quit:
+			break LOOP
+		case <-errCh:
+			return nil, err
 		case <-timeout.C:
-			select {
-			case uploadErr = <-errCh:
-			default:
-				uploadErr = fmt.Errorf("time out")
-			}
-			cancel()
-			break LOOP
-		case <-workersDone:
-			select {
-			case uploadErr = <-errCh:
-			default:
-			}
-			if uploadErr == nil && ctx.Err() != nil {
-				uploadErr = ctx.Err()
-			}
-			break LOOP
+			return nil, fmt.Errorf("time out")
 		}
-	}
-	if uploadErr != nil {
-		cancel()
-	}
-	<-workersDone
-	<-producerDone
-	<-partsDone
-	tokenMu.RLock()
-	currentToken := ossToken
-	tokenMu.RUnlock()
-	if uploadErr != nil {
-		abortCtx, abortCancel := context.WithTimeout(context.Background(), time.Minute)
-		_ = bucket.AbortMultipartUpload(imur,
-			oss.SetHeader(driver115.OssSecurityTokenHeaderName, currentToken.SecurityToken),
-			oss.WithContext(abortCtx))
-		abortCancel()
-		return nil, uploadErr
 	}
 
 	// 不知道啥原因，oss那边分片上传不计算sha1，导致115服务器校验错误
 	// params.Callback.Callback = strings.ReplaceAll(params.Callback.Callback, "${sha1}", params.SHA1)
 	if _, err := bucket.CompleteMultipartUpload(imur, parts, append(
-		driver115.OssOption(params, currentToken),
+		driver115.OssOption(params, ossToken),
 		oss.CallbackResult(&bodyBytes),
-		oss.WithContext(uploadCtx),
 	)...); err != nil {
-		abortCtx, abortCancel := context.WithTimeout(context.Background(), time.Minute)
-		_ = bucket.AbortMultipartUpload(imur,
-			oss.SetHeader(driver115.OssSecurityTokenHeaderName, currentToken.SecurityToken),
-			oss.WithContext(abortCtx))
-		abortCancel()
 		return nil, err
 	}
 
@@ -506,6 +407,12 @@ LOOP:
 		return nil, err
 	}
 	return &uploadResult, uploadResult.Err(string(bodyBytes))
+}
+
+func chunksProducer(ch chan oss.FileChunk, chunks []oss.FileChunk) {
+	for _, chunk := range chunks {
+		ch <- chunk
+	}
 }
 
 func SplitFile(fileSize int64) (chunks []oss.FileChunk, err error) {

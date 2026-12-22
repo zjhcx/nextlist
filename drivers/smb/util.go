@@ -13,7 +13,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/cloudsoda/go-smb2"
-	log "github.com/sirupsen/logrus"
 )
 
 // A retired share stays alive until its last reader closes. Reconnecting must
@@ -133,13 +132,7 @@ func copyFile(ctx context.Context, share *smb2.Share, src, dst string) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err := share.Chmod(dst, info.Mode()); err != nil {
-		return err
-	}
-	if err := share.Chtimes(dst, info.ModTime(), info.ModTime()); err != nil {
-		log.Errorf("[smb] failed to change time of %s: %s", dst, err)
-	}
-	return nil
+	return share.Chmod(dst, info.Mode())
 }
 
 func copyDir(ctx context.Context, share *smb2.Share, src, dst string) error {
@@ -182,9 +175,6 @@ func copyDir(ctx context.Context, share *smb2.Share, src, dst string) error {
 		if err != nil {
 			return err
 		}
-	}
-	if err := share.Chtimes(dst, info.ModTime(), info.ModTime()); err != nil {
-		log.Errorf("[smb] failed to change time of %s: %s", dst, err)
 	}
 	return nil
 }

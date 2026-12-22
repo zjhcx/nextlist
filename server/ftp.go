@@ -124,8 +124,7 @@ func (d *FtpMainDriver) AuthUser(cc ftpserver.ClientContext, user, pass string) 
 	if user == "anonymous" || user == "guest" {
 		userObj, err = op.GetGuest()
 		if err != nil {
-			utils.Log.Errorf("ftp guest auth failed: %+v", err)
-			return nil, protocolAuthError(err)
+			return nil, err
 		}
 	} else {
 		userObj, err = op.GetUserByName(user)
@@ -134,18 +133,12 @@ func (d *FtpMainDriver) AuthUser(cc ftpserver.ClientContext, user, pass string) 
 			if err != nil && setting.GetBool(conf.LdapLoginEnabled) && userObj.AllowLdap {
 				err = common.HandleLdapLogin(user, pass)
 			}
-		} else if canLdapAutoRegister(err) && setting.GetBool(conf.LdapLoginEnabled) && model.CanFTPAccess(int32(setting.GetInt(conf.LdapDefaultPermission, 0))) {
+		} else if setting.GetBool(conf.LdapLoginEnabled) && model.CanFTPAccess(int32(setting.GetInt(conf.LdapDefaultPermission, 0))) {
 			userObj, err = tryLdapLoginAndRegister(user, pass)
 		}
 		if err != nil {
-			failure := common.ClassifyAuthError(err)
-			if failure.CountAsAuthFailure {
-				model.LoginCache.Set(ip, count+1)
-			}
-			if failure.Code >= 500 {
-				utils.Log.Errorf("ftp auth failed: %+v", err)
-			}
-			return nil, protocolAuthError(err)
+			model.LoginCache.Set(ip, count+1)
+			return nil, err
 		}
 	}
 	if userObj.Disabled || !userObj.CanFTPAccess() {

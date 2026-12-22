@@ -110,11 +110,17 @@ func ServeHTTP(w http.ResponseWriter, r *http.Request, name string, modTime time
 	ctx := r.Context()
 	switch {
 	case len(ranges) == 0:
-		sendContent, err = openRange(ctx, rangeReader, http_range.Range{Length: -1})
+		reader, err := openRange(ctx, rangeReader, http_range.Range{Length: -1})
 		if err != nil {
-			writeRangeOpenError(w, err)
+			code = http.StatusRequestedRangeNotSatisfiable
+			var statusCode HttpStatusCodeError
+			if errors.As(err, &statusCode) {
+				code = int(statusCode)
+			}
+			http.Error(w, err.Error(), code)
 			return nil
 		}
+		sendContent = reader
 	case len(ranges) == 1:
 		// RFC 7233, Section 4.1:
 		// "If a single part is being transferred, the server
@@ -130,7 +136,12 @@ func ServeHTTP(w http.ResponseWriter, r *http.Request, name string, modTime time
 		ra := ranges[0]
 		sendContent, err = openRange(ctx, rangeReader, ra)
 		if err != nil {
-			writeRangeOpenError(w, err)
+			code = http.StatusRequestedRangeNotSatisfiable
+			var statusCode HttpStatusCodeError
+			if errors.As(err, &statusCode) {
+				code = int(statusCode)
+			}
+			http.Error(w, err.Error(), code)
 			return nil
 		}
 		sendSize = ra.Length
@@ -194,18 +205,6 @@ func ServeHTTP(w http.ResponseWriter, r *http.Request, name string, modTime time
 		}
 	}
 	return nil
-}
-
-func writeRangeOpenError(w http.ResponseWriter, err error) {
-	code := http.StatusInternalServerError
-	var statusCode HttpStatusCodeError
-	if errors.As(err, &statusCode) {
-		code = int(statusCode)
-	} else if errors.Is(err, errs.TemporaryCapacity) {
-		w.Header().Set("Retry-After", "1")
-		code = http.StatusServiceUnavailable
-	}
-	http.Error(w, err.Error(), code)
 }
 
 func copyRange(ctx context.Context, dst io.Writer, rangeReader model.RangeReaderIF, requested http_range.Range) (err error) {

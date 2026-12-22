@@ -20,10 +20,6 @@ import (
 
 var ErrFailedLdapAuth = errors.New("failed to auth")
 
-func ldapUnmatchedUserError() error {
-	return errs.Wrap(ErrFailedLdapAuth, "user does not exist or too many entries returned")
-}
-
 func HandleLdapLogin(username, password string) error {
 	// Auth start
 	ldapServer := setting.GetStr(conf.LdapServer)
@@ -61,9 +57,7 @@ func HandleLdapLogin(username, password string) error {
 		return errs.Wrapf(err, "failed login ldap: LDAP search failed")
 	}
 	if len(sr.Entries) != 1 {
-		// Treat unmatched / ambiguous LDAP search results as credential failures so
-		// auth callers keep 401 + lockout counting instead of a misleading 500.
-		return ldapUnmatchedUserError()
+		return errors.New("failed login ldap: user does not exist or too many entries returned")
 	}
 	userDN := sr.Entries[0].DN
 

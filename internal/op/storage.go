@@ -10,13 +10,15 @@ import (
 	"sync"
 	"time"
 
+	"errors"
+
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/generic_sync"
+	"github.com/OpenListTeam/OpenList/v4/pkg/singleflight"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
-	"github.com/pkg/errors"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -37,7 +39,7 @@ func GetStorageByMountPath(mountPath string) (driver.Driver, error) {
 	mountPath = utils.FixAndCleanPath(mountPath)
 	storageDriver, ok := storagesMap.Load(mountPath)
 	if !ok {
-		return nil, errors.Errorf("no mount path for an storage is: %s", mountPath)
+		return nil, fmt.Errorf("no mount path for an storage is: %s", mountPath)
 	}
 	return storageDriver, nil
 }
@@ -52,19 +54,19 @@ func CreateStorage(ctx context.Context, storage model.Storage) (uint, error) {
 	driverName := storage.Driver
 	driverNew, err := GetDriver(driverName)
 	if err != nil {
-		return 0, errors.WithMessage(err, "failed get driver new")
+		return 0, errs.Wrap(err, "failed get driver new")
 	}
 	storageDriver := driverNew()
 	// insert storage to database
 	err = db.CreateStorage(&storage)
 	if err != nil {
-		return storage.ID, errors.WithMessage(err, "failed create storage in database")
+		return storage.ID, errs.Wrap(err, "failed create storage in database")
 	}
 	// already has an id
 	err = initStorage(ctx, storage, storageDriver)
 	go callStorageHooks("add", storageDriver)
 	if err != nil {
-		return storage.ID, errors.Wrap(err, "failed init storage but storage is already created")
+		return storage.ID, errs.Wrap(err, "failed init storage but storage is already created")
 	}
 	log.Debugf("storage %+v is created", storageDriver)
 	return storage.ID, nil
@@ -77,7 +79,7 @@ func LoadStorage(ctx context.Context, storage model.Storage) error {
 	driverName := storage.Driver
 	driverNew, err := GetDriver(driverName)
 	if err != nil {
-		return errors.WithMessage(err, "failed get driver new")
+		return errs.Wrap(err, "failed get driver new")
 	}
 	storageDriver := driverNew()
 
@@ -95,7 +97,6 @@ func getCurrentGoroutineStack() string {
 
 // initStorage initialize the driver and store to storagesMap
 func initStorage(ctx context.Context, storage model.Storage, storageDriver driver.Driver) (err error) {
-	defer beginStorageDetailsChange(storage.MountPath)()
 	storageDriver.SetStorage(storage)
 	driverStorage := storageDriver.GetStorage()
 	defer func() {
@@ -142,7 +143,7 @@ func initStorage(ctx context.Context, storage model.Storage, storageDriver drive
 		} else {
 			driverStorage.SetStatus(err.Error())
 		}
-		err = errors.Wrap(err, "failed init storage")
+		err = errs.Wrap(err, "failed init storage")
 	} else {
 		driverStorage.SetStatus(WORK)
 	}
@@ -171,19 +172,19 @@ func IsUseOnlineAPI(storageDriver driver.Driver) bool {
 func EnableStorage(ctx context.Context, id uint) error {
 	storage, err := db.GetStorageById(id)
 	if err != nil {
-		return errors.WithMessage(err, "failed get storage")
+		return errs.Wrap(err, "failed get storage")
 	}
 	if !storage.Disabled {
-		return errors.Errorf("this storage have enabled")
+		return fmt.Errorf("this storage have enabled")
 	}
 	storage.Disabled = false
 	err = db.UpdateStorage(storage)
 	if err != nil {
-		return errors.WithMessage(err, "failed update storage in db")
+		return errs.Wrap(err, "failed update storage in db")
 	}
 	err = LoadStorage(ctx, *storage)
 	if err != nil {
-		return errors.WithMessage(err, "failed load storage")
+		return errs.Wrap(err, "failed load storage")
 	}
 	return nil
 }
@@ -191,26 +192,25 @@ func EnableStorage(ctx context.Context, id uint) error {
 func DisableStorage(ctx context.Context, id uint) error {
 	storage, err := db.GetStorageById(id)
 	if err != nil {
-		return errors.WithMessage(err, "failed get storage")
+		return errs.Wrap(err, "failed get storage")
 	}
 	if storage.Disabled {
-		return errors.Errorf("this storage have disabled")
+		return fmt.Errorf("this storage have disabled")
 	}
 	storageDriver, err := GetStorageByMountPath(storage.MountPath)
 	if err != nil {
-		return errors.WithMessage(err, "failed get storage driver")
+		return errs.Wrap(err, "failed get storage driver")
 	}
-	defer beginStorageDetailsChange(storage.MountPath)()
 	// drop the storage in the driver
 	if err := storageDriver.Drop(ctx); err != nil {
-		return errors.Wrap(err, "failed drop storage")
+		return errs.Wrap(err, "failed drop storage")
 	}
 	// delete the storage in the memory
 	storage.Disabled = true
 	storage.SetStatus(DISABLED)
 	err = db.UpdateStorage(storage)
 	if err != nil {
-		return errors.WithMessage(err, "failed update storage in db")
+		return errs.Wrap(err, "failed update storage in db")
 	}
 	storagesMap.Delete(storage.MountPath)
 	go callStorageHooks("del", storageDriver)
@@ -223,35 +223,35 @@ func DisableStorage(ctx context.Context, id uint) error {
 func UpdateStorage(ctx context.Context, storage model.Storage) error {
 	oldStorage, err := db.GetStorageById(storage.ID)
 	if err != nil {
-		return errors.WithMessage(err, "failed get old storage")
+		return errs.Wrap(err, "failed get old storage")
 	}
 	if oldStorage.Driver != storage.Driver {
-		return errors.Errorf("driver cannot be changed")
+		return fmt.Errorf("driver cannot be changed")
 	}
 	storage.Modified = time.Now()
 	storage.MountPath = utils.FixAndCleanPath(storage.MountPath)
 	err = db.UpdateStorage(&storage)
 	if err != nil {
-		return errors.WithMessage(err, "failed update storage in database")
+		return errs.Wrap(err, "failed update storage in database")
 	}
 	if storage.Disabled {
 		return nil
 	}
 	storageDriver, err := GetStorageByMountPath(oldStorage.MountPath)
 	if err != nil {
-		return errors.WithMessage(err, "failed get storage driver")
+		return errs.Wrap(err, "failed get storage driver")
 	}
 	// Storage settings may change which objects are exposed at the same mount
 	// path, so cached entries must be discarded before reinitializing the driver.
 	Cache.DeleteDirectoryTree(storageDriver, "/")
-	defer beginStorageDetailsChange(oldStorage.MountPath, storage.MountPath)()
+	Cache.InvalidateStorageDetails(storageDriver)
 	if oldStorage.MountPath != storage.MountPath {
 		// mount path renamed, need to drop the storage
 		storagesMap.Delete(oldStorage.MountPath)
 	}
 	err = storageDriver.Drop(ctx)
 	if err != nil {
-		return errors.Wrapf(err, "failed drop storage")
+		return errs.Wrapf(err, "failed drop storage")
 	}
 
 	err = initStorage(ctx, storage, storageDriver)
@@ -263,27 +263,27 @@ func UpdateStorage(ctx context.Context, storage model.Storage) error {
 func DeleteStorageById(ctx context.Context, id uint) error {
 	storage, err := db.GetStorageById(id)
 	if err != nil {
-		return errors.WithMessage(err, "failed get storage")
+		return errs.Wrap(err, "failed get storage")
 	}
 	var dropErr error = nil
 	if !storage.Disabled {
 		storageDriver, err := GetStorageByMountPath(storage.MountPath)
 		if err != nil {
-			return errors.WithMessage(err, "failed get storage driver")
+			return errs.Wrap(err, "failed get storage driver")
 		}
-		defer beginStorageDetailsChange(storage.MountPath)()
 		// drop the storage in the driver
 		if err := storageDriver.Drop(ctx); err != nil {
-			dropErr = errors.Wrapf(err, "failed drop storage")
+			dropErr = errs.Wrapf(err, "failed drop storage")
 		}
 		// delete the storage in the memory
 		storagesMap.Delete(storage.MountPath)
 		Cache.DeleteDirectoryTree(storageDriver, "/")
+		Cache.InvalidateStorageDetails(storageDriver)
 		go callStorageHooks("del", storageDriver)
 	}
 	// delete the storage in the database
 	if err := db.DeleteStorageById(id); err != nil {
-		return errors.WithMessage(err, "failed delete storage in database")
+		return errs.Wrap(err, "failed delete storage in database")
 	}
 	return dropErr
 }
@@ -296,51 +296,17 @@ func MustSaveDriverStorage(driver driver.Driver) {
 	}
 }
 
-// Retrying is required because several drivers persist rotating credentials
-// here (115 Open, PikPak, OneDrive...). The server invalidates the previous
-// token as soon as a new one is issued, so a lost write leaves the storage with
-// a permanently unusable token once the process restarts.
-const (
-	storageSaveAttempts  = 5
-	storageSaveBaseDelay = 200 * time.Millisecond
-)
-
-func isTransientDBError(err error) bool {
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "database is locked") ||
-		strings.Contains(msg, "sqlite_busy") ||
-		strings.Contains(msg, "database table is locked")
-}
-
-func updateStorageWithRetry(storage *model.Storage) error {
-	var err error
-	delay := storageSaveBaseDelay
-	for attempt := 0; attempt < storageSaveAttempts; attempt++ {
-		if err = db.UpdateStorage(storage); err == nil {
-			return nil
-		}
-		if !isTransientDBError(err) {
-			return err
-		}
-		if attempt < storageSaveAttempts-1 {
-			time.Sleep(delay)
-			delay *= 2
-		}
-	}
-	return err
-}
-
 func saveDriverStorage(driver driver.Driver) error {
 	storage := driver.GetStorage()
 	addition := driver.GetAddition()
 	str, err := utils.Json.MarshalToString(addition)
 	if err != nil {
-		return errors.Wrap(err, "error while marshal addition")
+		return errs.Wrap(err, "error while marshal addition")
 	}
 	storage.Addition = str
-	err = updateStorageWithRetry(storage)
+	err = db.UpdateStorage(storage)
 	if err != nil {
-		return errors.WithMessage(err, "failed update storage in database")
+		return errs.Wrap(err, "failed update storage in database")
 	}
 	return nil
 }
@@ -393,14 +359,21 @@ func GetStorageVirtualFilesWithDetailsByPath(ctx context.Context, prefix string,
 			Obj:            obj,
 			StorageDetails: nil,
 		}
-		waitCtx, cancel := context.WithTimeout(ctx, time.Second)
-		defer cancel()
-		details, err := GetStorageDetails(waitCtx, d, refresh)
-		if err != nil && !errors.Is(err, errs.NotImplement) && !errors.Is(err, errs.StorageNotInit) &&
-			!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
-			log.Errorf("failed get %s storage details: %+v", d.GetStorage().MountPath, err)
+		resultChan := make(chan *model.StorageDetails, 1)
+		go func(dri driver.Driver) {
+			details, err := GetStorageDetails(ctx, dri, refresh)
+			if err != nil {
+				if !errors.Is(err, errs.NotImplement) && !errors.Is(err, errs.StorageNotInit) {
+					log.Errorf("failed get %s storage details: %+v", dri.GetStorage().MountPath, err)
+				}
+			}
+			resultChan <- details
+		}(d)
+		select {
+		case r := <-resultChan:
+			ret.StorageDetails = r
+		case <-time.After(time.Second):
 		}
-		ret.StorageDetails = details
 		return ret
 	}, filterByName)
 }
@@ -491,4 +464,30 @@ func GetBalancedStorage(path string) driver.Driver {
 		balanceMap.Store(virtualPath, i)
 		return storages[i]
 	}
+}
+
+var detailsG singleflight.Group[*model.StorageDetails]
+
+func GetStorageDetails(ctx context.Context, storage driver.Driver, refresh ...bool) (*model.StorageDetails, error) {
+	if storage.Config().CheckStatus && storage.GetStorage().Status != WORK {
+		return nil, errs.Wrapf(errs.StorageNotInit, "storage status: %s", storage.GetStorage().Status)
+	}
+	wd, ok := storage.(driver.WithDetails)
+	if !ok {
+		return nil, errs.NotImplement
+	}
+	if !utils.IsBool(refresh...) {
+		if ret, ok := Cache.GetStorageDetails(storage); ok {
+			return ret, nil
+		}
+	}
+	details, err, _ := detailsG.Do(storage.GetStorage().MountPath, func() (*model.StorageDetails, error) {
+		ret, err := wd.GetDetails(ctx)
+		if err != nil {
+			return nil, err
+		}
+		Cache.SetStorageDetails(storage, ret)
+		return ret, nil
+	})
+	return details, err
 }

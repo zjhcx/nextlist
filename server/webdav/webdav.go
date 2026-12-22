@@ -30,6 +30,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
+	"gorm.io/gorm"
 )
 
 type Handler struct {
@@ -320,10 +321,7 @@ func (h *Handler) handleGetHeadPost(w http.ResponseWriter, r *http.Request) (sta
 	}
 	fi, err := fs.Get(ctx, reqPath, &fs.GetArgs{})
 	if err != nil {
-		if errs.IsNotFoundError(err) {
-			return http.StatusNotFound, err
-		}
-		return http.StatusInternalServerError, err
+		return http.StatusNotFound, err
 	}
 	if fi.IsDir() {
 		if r.Method == http.MethodHead {
@@ -534,14 +532,9 @@ func (h *Handler) handlePut(w http.ResponseWriter, r *http.Request) (status int,
 		return http.StatusNotFound, err
 	}
 
+	// TODO(rost): Returning 405 Method Not Allowed might not be appropriate.
 	if err != nil {
-		if errors.Is(err, errs.PermissionDenied) {
-			return http.StatusForbidden, err
-		}
-		if errors.Is(err, errs.UploadNotSupported) || errs.IsNotImplementError(err) || errs.IsNotSupportError(err) {
-			return http.StatusMethodNotAllowed, err
-		}
-		return http.StatusInternalServerError, err
+		return http.StatusMethodNotAllowed, err
 	}
 	fi, err = fs.Get(ctx, reqPath, &fs.GetArgs{})
 	if err != nil {
@@ -807,10 +800,6 @@ func (h *Handler) handleLock(w http.ResponseWriter, r *http.Request) (retStatus 
 		w.Header().Set("Lock-Token", "<"+token+">")
 	}
 
-	// ld.Root is the storage path; the response's lockroot is the client's URL.
-	obj, err := fs.Get(ctx, ld.Root, &fs.GetArgs{})
-	ld.Root = lockRootHref(h.Prefix, user.BasePath, ld.Root, err == nil && obj.IsDir())
-
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	if created {
 		// This is "w.WriteHeader(http.StatusCreated)" and not "return
@@ -820,16 +809,6 @@ func (h *Handler) handleLock(w http.ResponseWriter, r *http.Request) (retStatus 
 	}
 	writeLockInfo(w, token, ld)
 	return 0, nil
-}
-
-// lockRootHref maps the storage path a lock is kept under back to the URL path
-// the client sees, like the hrefs PROPFIND writes.
-func lockRootHref(prefix, basePath, root string, isDir bool) string {
-	href := path.Join(prefix, strings.TrimPrefix(root, basePath))
-	if href != "/" && isDir {
-		href += "/"
-	}
-	return (&url.URL{Path: href}).EscapedPath()
 }
 
 func (h *Handler) handleUnlock(w http.ResponseWriter, r *http.Request) (status int, err error) {
@@ -899,7 +878,7 @@ func (h *Handler) handlePropfind(w http.ResponseWriter, r *http.Request) (status
 		if errs.IsNotFoundError(err) {
 			return http.StatusNotFound, err
 		}
-		return http.StatusInternalServerError, err
+		return http.StatusMethodNotAllowed, err
 	}
 	depth := infiniteDepth
 	if hdr := r.Header.Get("Depth"); hdr != "" {
@@ -915,41 +894,44 @@ func (h *Handler) handlePropfind(w http.ResponseWriter, r *http.Request) (status
 
 	mw := multistatusWriter{w: w}
 
-	walkFn := func(currentPath string, info model.Obj, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		var pstats []Propstat
-		if pf.Propname != nil {
-			pnames, err := propnames(ctx, currentPath, info)
-			if err != nil {
-				return err
+	err = withDeadPropsTransaction(ctx, func(tx *gorm.DB) error {
+		walkFn := func(currentPath string, info model.Obj, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
 			}
-			pstat := Propstat{Status: http.StatusOK}
-			for _, xmlname := range pnames {
-				pstat.Props = append(pstat.Props, Property{XMLName: xmlname})
+			var pstats []Propstat
+			if pf.Propname != nil {
+				pnames, err := propnames(tx, currentPath, info)
+				if err != nil {
+					return err
+				}
+				pstat := Propstat{Status: http.StatusOK}
+				for _, xmlname := range pnames {
+					pstat.Props = append(pstat.Props, Property{XMLName: xmlname})
+				}
+				pstats = append(pstats, pstat)
+			} else if pf.Allprop != nil {
+				pstats, walkErr = allprop(tx, ctx, h.LockSystem, currentPath, info, pf.Prop)
+			} else {
+				pstats, walkErr = props(tx, ctx, h.LockSystem, currentPath, info, pf.Prop)
 			}
-			pstats = append(pstats, pstat)
-		} else if pf.Allprop != nil {
-			pstats, walkErr = allprop(ctx, h.LockSystem, currentPath, info, pf.Prop)
-		} else {
-			pstats, walkErr = props(ctx, h.LockSystem, currentPath, info, pf.Prop)
+			if walkErr != nil {
+				return walkErr
+			}
+			href := path.Join(h.Prefix, strings.TrimPrefix(currentPath, user.BasePath))
+			if href != "/" && info.IsDir() {
+				href += "/"
+			}
+			return mw.write(makePropstatResponse(href, pstats))
 		}
-		if walkErr != nil {
-			return walkErr
-		}
-		href := path.Join(h.Prefix, strings.TrimPrefix(currentPath, user.BasePath))
-		if href != "/" && info.IsDir() {
-			href += "/"
-		}
-		return mw.write(makePropstatResponse(href, pstats))
-	}
 
-	if walkErr := walkFS(ctx, depth, reqPath, fi, walkFn); walkErr != nil {
-		return http.StatusInternalServerError, walkErr
-	}
-	if closeErr := mw.close(); closeErr != nil {
-		return http.StatusInternalServerError, closeErr
+		if walkErr := walkFS(ctx, depth, reqPath, fi, walkFn); walkErr != nil {
+			return walkErr
+		}
+		return mw.close()
+	})
+	if err != nil {
+		return http.StatusInternalServerError, err
 	}
 	return 0, nil
 }

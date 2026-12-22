@@ -64,9 +64,7 @@ func HookAndRemove(ctx context.Context, dstPath string, payloads ...any) {
 				log.Error(errs.Wrap(err, "failed get src storage"))
 				continue
 			}
-			// The destination already holds the moved objects, so skip recycle bins.
-			removeCtx := context.WithValue(ctx, conf.RemovePermanentlyKey, struct{}{})
-			err = verifyAndRemove(removeCtx, srcStorage, dstStorage, srcActualPath, dstActualPath)
+			err = verifyAndRemove(ctx, srcStorage, dstStorage, srcActualPath, dstActualPath)
 			if err != nil {
 				log.Error(err)
 			}
