@@ -22,6 +22,7 @@ import (
 
 	"github.com/cloudsoda/go-smb2"
 	"github.com/google/uuid"
+	log "github.com/sirupsen/logrus"
 )
 
 type SMB struct {
@@ -286,6 +287,11 @@ func (d *SMB) Put(ctx context.Context, dstDir model.Obj, stream model.FileStream
 			return err
 		}
 		target = ""
+	}
+	if mtime := stream.ModTime(); !mtime.IsZero() {
+		if cerr := share.Chtimes(fullPath, mtime, mtime); cerr != nil {
+			log.Errorf("[smb] failed to change time of %s: %s", fullPath, cerr)
+		}
 	}
 	return nil
 }

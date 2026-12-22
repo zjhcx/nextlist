@@ -6,6 +6,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils/random"
+	"gorm.io/gorm"
 )
 
 func GetSharingById(id string) (*model.SharingDB, error) {
@@ -64,6 +65,13 @@ func CreateSharing(s *model.SharingDB) (string, error) {
 
 func UpdateSharing(s *model.SharingDB) error {
 	return db.Save(s).Error
+}
+
+func TakeSharingSlot(id string) (bool, error) {
+	res := db.Model(&model.SharingDB{}).
+		Where("id = ? AND (max_accessed <= 0 OR accessed < max_accessed)", id).
+		UpdateColumn("accessed", gorm.Expr("accessed + 1"))
+	return res.RowsAffected > 0, res.Error
 }
 
 func UpdateSharingId(oldId, newId string) error {
