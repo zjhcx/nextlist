@@ -20,7 +20,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/avast/retry-go"
 	"github.com/go-resty/resty/v2"
-	jsoniter "github.com/json-iterator/go"
 )
 
 var onedriveHostMap = map[string]Host{
@@ -232,7 +231,7 @@ func (d *OnedriveAPP) upBig(ctx context.Context, dstDir model.Obj, stream model.
 		return err
 	}
 
-	uploadUrl := jsoniter.Get(res, "uploadUrl").ToString()
+	uploadUrl := utils.Json.Get(res, "uploadUrl").ToString()
 	var finish int64 = 0
 	for finish < stream.GetSize() {
 		if utils.IsCanceled(ctx) {
@@ -319,7 +318,7 @@ func (d *OnedriveAPP) getDirectUploadInfo(ctx context.Context, path string) (*mo
 		return nil, err
 	}
 
-	uploadUrl := jsoniter.Get(res, "uploadUrl").ToString()
+	uploadUrl := utils.Json.Get(res, "uploadUrl").ToString()
 	if uploadUrl == "" {
 		return nil, fmt.Errorf("failed to get upload URL from response")
 	}

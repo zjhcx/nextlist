@@ -24,7 +24,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/avast/retry-go"
 	"github.com/go-resty/resty/v2"
-	jsoniter "github.com/json-iterator/go"
 )
 
 // do others that not defined in Driver interface
@@ -194,10 +193,10 @@ func (d *CloudreveV4) doLogin(needCaptcha bool) error {
 		if err != nil {
 			return err
 		}
-		if jsoniter.Get(vRes.Body(), "status").ToInt() != 200 {
-			return errors.New("ocr error:" + jsoniter.Get(vRes.Body(), "msg").ToString())
+		if utils.Json.Get(vRes.Body(), "status").ToInt() != 200 {
+			return errors.New("ocr error:" + utils.Json.Get(vRes.Body(), "msg").ToString())
 		}
-		captchaCode := jsoniter.Get(vRes.Body(), "result").ToString()
+		captchaCode := utils.Json.Get(vRes.Body(), "result").ToString()
 		if captchaCode == "" {
 			return errors.New("ocr error: empty result")
 		}

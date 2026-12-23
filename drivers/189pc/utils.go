@@ -39,7 +39,6 @@ import (
 	"github.com/avast/retry-go"
 	"github.com/go-resty/resty/v2"
 	"github.com/google/uuid"
-	jsoniter "github.com/json-iterator/go"
 )
 
 const (
@@ -200,7 +199,7 @@ func (y *Cloud189PC) put(ctx context.Context, url string, headers map[string]str
 	}
 
 	var erron RespErr
-	_ = jsoniter.Unmarshal(body, &erron)
+	_ = utils.Json.Unmarshal(body, &erron)
 	_ = xml.Unmarshal(body, &erron)
 	if erron.HasError() {
 		return nil, &erron
@@ -823,8 +822,8 @@ func (y *Cloud189PC) initLoginParam() error {
 			if err != nil {
 				return err
 			}
-			if jsoniter.Get(vRes.Body(), "status").ToInt() == 200 {
-				y.VCode = jsoniter.Get(vRes.Body(), "result").ToString()
+			if utils.Json.Get(vRes.Body(), "status").ToInt() == 200 {
+				y.VCode = utils.Json.Get(vRes.Body(), "result").ToString()
 				return nil
 			}
 		}

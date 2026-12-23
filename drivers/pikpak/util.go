@@ -27,7 +27,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/aliyun/aliyun-oss-go-sdk/oss"
 	"github.com/go-resty/resty/v2"
-	jsoniter "github.com/json-iterator/go"
 )
 
 var AndroidAlgorithms = []string{
@@ -126,12 +125,12 @@ func (d *PikPak) login() error {
 		return &e
 	}
 	data := res.Body()
-	d.RefreshToken = jsoniter.Get(data, "refresh_token").ToString()
-	d.AccessToken = jsoniter.Get(data, "access_token").ToString()
+	d.RefreshToken = utils.Json.Get(data, "refresh_token").ToString()
+	d.AccessToken = utils.Json.Get(data, "access_token").ToString()
 	if d.AccessToken == "" || d.RefreshToken == "" {
 		return errors.New("login failed: server returned empty tokens")
 	}
-	d.Common.SetUserID(jsoniter.Get(data, "sub").ToString())
+	d.Common.SetUserID(utils.Json.Get(data, "sub").ToString())
 	d.Addition.RefreshToken = d.RefreshToken
 	op.MustSaveDriverStorage(d)
 	return nil
@@ -167,15 +166,15 @@ func (d *PikPak) refreshToken(refreshToken string) error {
 		return errors.New(e.Error())
 	}
 	data := res.Body()
-	newAccessToken := jsoniter.Get(data, "access_token").ToString()
-	newRefreshToken := jsoniter.Get(data, "refresh_token").ToString()
+	newAccessToken := utils.Json.Get(data, "access_token").ToString()
+	newRefreshToken := utils.Json.Get(data, "refresh_token").ToString()
 	if newAccessToken == "" || newRefreshToken == "" {
 		return errors.New("refresh failed: server returned empty tokens")
 	}
 	d.Status = "work"
 	d.RefreshToken = newRefreshToken
 	d.AccessToken = newAccessToken
-	d.Common.SetUserID(jsoniter.Get(data, "sub").ToString())
+	d.Common.SetUserID(utils.Json.Get(data, "sub").ToString())
 	d.Addition.RefreshToken = d.RefreshToken
 	op.MustSaveDriverStorage(d)
 	return nil

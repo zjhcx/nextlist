@@ -20,16 +20,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/internal/stream"
+	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 	"github.com/henrybear327/go-proton-api"
 )
@@ -353,7 +354,7 @@ func (d *ProtonDrive) executeRenameAPI(ctx context.Context, linkID string, req R
 	renameURL := fmt.Sprintf(d.apiBase+"/drive/v2/volumes/%s/links/%s/rename",
 		d.MainShare.VolumeID, linkID)
 
-	reqBody, err := json.Marshal(req)
+	reqBody, err := utils.Json.Marshal(req)
 	if err != nil {
 		return fmt.Errorf("failed to marshal rename request: %w", err)
 	}
@@ -370,7 +371,7 @@ func (d *ProtonDrive) executeRenameAPI(ctx context.Context, linkID string, req R
 	httpReq.Header.Set("X-Pm-Uid", d.ReusableCredential.UID)
 	httpReq.Header.Set("Authorization", "Bearer "+d.ReusableCredential.AccessToken)
 
-	client := &http.Client{}
+	client := base.HttpClient
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("failed to execute rename request: %w", err)
@@ -382,7 +383,7 @@ func (d *ProtonDrive) executeRenameAPI(ctx context.Context, linkID string, req R
 	}
 
 	var renameResp RenameResponse
-	if err := json.NewDecoder(resp.Body).Decode(&renameResp); err != nil {
+	if err := utils.Json.NewDecoder(resp.Body).Decode(&renameResp); err != nil {
 		return fmt.Errorf("failed to decode rename response: %w", err)
 	}
 
@@ -417,7 +418,7 @@ func (d *ProtonDrive) executeMoveAPI(ctx context.Context, linkID string, req Mov
 	moveURL := fmt.Sprintf(d.apiBase+"/drive/v2/volumes/%s/links/%s/move",
 		d.MainShare.VolumeID, linkID)
 
-	reqBody, err := json.Marshal(req)
+	reqBody, err := utils.Json.Marshal(req)
 	if err != nil {
 		return fmt.Errorf("failed to marshal move request: %w", err)
 	}
@@ -434,7 +435,7 @@ func (d *ProtonDrive) executeMoveAPI(ctx context.Context, linkID string, req Mov
 	httpReq.Header.Set("X-Pm-Uid", d.ReusableCredential.UID)
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{}
+	client := base.HttpClient
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("failed to execute move request: %w", err)
@@ -442,7 +443,7 @@ func (d *ProtonDrive) executeMoveAPI(ctx context.Context, linkID string, req Mov
 	defer resp.Body.Close()
 
 	var moveResp RenameResponse
-	if err := json.NewDecoder(resp.Body).Decode(&moveResp); err != nil {
+	if err := utils.Json.NewDecoder(resp.Body).Decode(&moveResp); err != nil {
 		return fmt.Errorf("failed to decode move response: %w", err)
 	}
 

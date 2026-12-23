@@ -24,7 +24,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	myrand "github.com/OpenListTeam/OpenList/v4/pkg/utils/random"
 	"github.com/go-resty/resty/v2"
-	jsoniter "github.com/json-iterator/go"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -97,10 +96,10 @@ import (
 //		if err != nil {
 //			return err
 //		}
-//		if jsoniter.Get(vRes.Body(), "status").ToInt() != 200 {
-//			return errors.New("ocr error:" + jsoniter.Get(vRes.Body(), "msg").ToString())
+//		if utils.Json.Get(vRes.Body(), "status").ToInt() != 200 {
+//			return errors.New("ocr error:" + utils.Json.Get(vRes.Body(), "msg").ToString())
 //		}
-//		vCodeRS = jsoniter.Get(vRes.Body(), "result").ToString()
+//		vCodeRS = utils.Json.Get(vRes.Body(), "result").ToString()
 //		log.Debugln("code: ", vCodeRS)
 //	}
 //	userRsa := RsaEncode([]byte(d.Username), jRsakey, true)
@@ -170,8 +169,8 @@ func (d *Cloud189) request(url string, method string, callback base.ReqCallback,
 			return d.request(url, method, callback, resp)
 		}
 	}
-	if jsoniter.Get(res.Body(), "res_code").ToInt() != 0 {
-		err = errors.New(jsoniter.Get(res.Body(), "res_message").ToString())
+	if utils.Json.Get(res.Body(), "res_code").ToInt() != 0 {
+		err = errors.New(utils.Json.Get(res.Body(), "res_message").ToString())
 	}
 	return res.Body(), err
 }
@@ -302,7 +301,7 @@ func (d *Cloud189) uploadRequest(uri string, form map[string]string, resp interf
 	}
 	data = res.Body()
 	if utils.Json.Get(data, "code").ToString() != "SUCCESS" {
-		return nil, errors.New(uri + "---" + jsoniter.Get(data, "msg").ToString())
+		return nil, errors.New(uri + "---" + utils.Json.Get(data, "msg").ToString())
 	}
 	return data, nil
 }
@@ -372,8 +371,8 @@ func (d *Cloud189) newUpload(ctx context.Context, dstDir model.Obj, file model.F
 	if err != nil {
 		return err
 	}
-	uploadFileId := jsoniter.Get(res, "data", "uploadFileId").ToString()
-	fileDataExists := jsoniter.Get(res, "data", "fileDataExists").ToInt()
+	uploadFileId := utils.Json.Get(res, "data", "uploadFileId").ToString()
+	fileDataExists := utils.Json.Get(res, "data", "fileDataExists").ToInt()
 
 	// 秒传成功，直接提交
 	if fileDataExists == 1 {

@@ -347,17 +347,36 @@ func HttpClient() *http.Client {
 	return httpClient
 }
 
+// NewOptimizedTransport creates a pooled HTTP/1.1 + HTTP/2 transport tuned for
+// high-throughput cloud storage API and streaming workloads.
+func NewOptimizedTransport(insecureSkipVerify bool) *http.Transport {
+	transport := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&gonet.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          256,
+		MaxIdleConnsPerHost:   32,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		ReadBufferSize:        64 * 1024,
+		WriteBufferSize:       64 * 1024,
+		TLSClientConfig:       &tls.Config{InsecureSkipVerify: insecureSkipVerify},
+	}
+
+	SetProxyIfConfigured(transport)
+	return transport
+}
+
 func NewHttpClient() *http.Client {
 	insecureSkipVerify := false
 	if conf.Conf != nil {
 		insecureSkipVerify = conf.Conf.TlsInsecureSkipVerify
 	}
-	transport := &http.Transport{
-		Proxy:           http.ProxyFromEnvironment,
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: insecureSkipVerify},
-	}
-
-	SetProxyIfConfigured(transport)
+	transport := NewOptimizedTransport(insecureSkipVerify)
 
 	return &http.Client{
 		Timeout:   time.Hour * 48,
@@ -371,6 +390,12 @@ type safeTransport struct {
 
 func (t *safeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	host := req.URL.Hostname()
+	if ip := gonet.ParseIP(host); ip != nil {
+		if isCloudMetadataIP(ip) {
+			return nil, ErrCloudMetadataEndpoint
+		}
+		return t.base.RoundTrip(req)
+	}
 	addrs, err := gonet.DefaultResolver.LookupIPAddr(req.Context(), host)
 	if err != nil || len(addrs) == 0 {
 		return nil, errs.Wrapf(err, "failed to resolve host: %s", host)

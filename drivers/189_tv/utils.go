@@ -24,7 +24,6 @@ import (
 
 	"github.com/go-resty/resty/v2"
 	"github.com/google/uuid"
-	jsoniter "github.com/json-iterator/go"
 )
 
 const (
@@ -167,7 +166,7 @@ func (y *Cloud189TV) put(ctx context.Context, url string, headers map[string]str
 	}
 
 	var erron RespErr
-	jsoniter.Unmarshal(body, &erron)
+	utils.Json.Unmarshal(body, &erron)
 	xml.Unmarshal(body, &erron)
 	if erron.HasError() {
 		return nil, &erron
