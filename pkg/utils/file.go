@@ -33,13 +33,13 @@ func CopyFile(src, dst string) error {
 	}
 	defer dstfd.Close()
 
-	if _, err = CopyWithBuffer(dstfd, srcfd); err != nil {
+	if _, err = io.Copy(dstfd, srcfd); err != nil {
 		return err
 	}
-	if srcinfo, err = os.Stat(src); err != nil {
+	if srcinfo, err = srcfd.Stat(); err != nil {
 		return err
 	}
-	return os.Chmod(dst, srcinfo.Mode())
+	return dstfd.Chmod(srcinfo.Mode())
 }
 
 // CopyDir Dir copies a whole directory recursively

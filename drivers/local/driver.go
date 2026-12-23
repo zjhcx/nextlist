@@ -24,7 +24,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/stream"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/OpenListTeam/times"
 	log "github.com/sirupsen/logrus"
 	_ "golang.org/x/image/webp"
 )
@@ -143,7 +142,7 @@ func (d *Local) List(ctx context.Context, dir model.Obj, args model.ListArgs) ([
 	if err != nil {
 		return nil, err
 	}
-	var files []model.Obj
+	files := make([]model.Obj, 0, len(rawFiles))
 	for _, f := range rawFiles {
 		if d.ShowHidden || !isHidden(f, fullPath) {
 			files = append(files, d.FileInfoToObj(ctx, f, args.ReqPath, fullPath))
@@ -153,39 +152,35 @@ func (d *Local) List(ctx context.Context, dir model.Obj, args model.ListArgs) ([
 }
 
 func (d *Local) FileInfoToObj(ctx context.Context, f fs.FileInfo, reqPath string, fullPath string) model.Obj {
+	name := f.Name()
+	entryPath := filepath.Join(fullPath, name)
 	thumb := ""
-	if d.Thumbnail && d.supportsThumbnail(f.Name()) {
+	if d.Thumbnail && d.supportsThumbnail(name) {
 		base, ok := ctx.Value(conf.ThumbnailBaseURLKey).(*url.URL)
 		if !ok {
 			base = &url.URL{
 				Path:     stdpath.Join("/d", reqPath),
-				RawQuery: url.Values{"type": {"thumb"}, "sign": {sign.Sign(stdpath.Join(reqPath, f.Name()))}}.Encode(),
+				RawQuery: url.Values{"type": {"thumb"}, "sign": {sign.Sign(stdpath.Join(reqPath, name))}}.Encode(),
 			}
 		}
-		thumb = common.GetApiUrl(ctx) + base.JoinPath(url.PathEscape(f.Name())).String()
+		thumb = common.GetApiUrl(ctx) + base.JoinPath(url.PathEscape(name)).String()
 	}
 	isFolder := f.IsDir() || isSymlinkDir(f, fullPath)
 	var size int64
 	if isFolder {
-		node, ok := d.directoryMap.Get(filepath.Join(fullPath, f.Name()))
+		node, ok := d.directoryMap.Get(entryPath)
 		if ok {
 			size = node.fileSum + node.directorySum
 		}
 	} else {
 		size = f.Size()
 	}
-	var ctime time.Time
-	t, err := times.Stat(stdpath.Join(fullPath, f.Name()))
-	if err == nil {
-		if t.HasBirthTime() {
-			ctime = t.BirthTime()
-		}
-	}
+	ctime := fileBirthTime(entryPath)
 
 	file := model.ObjThumb{
 		Object: model.Object{
-			Path:     filepath.Join(fullPath, f.Name()),
-			Name:     f.Name(),
+			Path:     entryPath,
+			Name:     name,
 			Modified: f.ModTime(),
 			Size:     size,
 			IsFolder: isFolder,
@@ -217,13 +212,7 @@ func (d *Local) Get(ctx context.Context, path string) (model.Obj, error) {
 	} else {
 		size = f.Size()
 	}
-	var ctime time.Time
-	t, err := times.Stat(path)
-	if err == nil {
-		if t.HasBirthTime() {
-			ctime = t.BirthTime()
-		}
-	}
+	ctime := fileBirthTime(path)
 	file := model.Object{
 		Path:     path,
 		Name:     f.Name(),
