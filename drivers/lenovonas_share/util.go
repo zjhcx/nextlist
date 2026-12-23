@@ -5,7 +5,6 @@ import (
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
-	jsoniter "github.com/json-iterator/go"
 )
 
 func (d *LenovoNasShare) request(url string, method string, callback base.ReqCallback, resp interface{}) ([]byte, error) {
@@ -30,7 +29,7 @@ func (d *LenovoNasShare) request(url string, method string, callback base.ReqCal
 	body := res.Body()
 	result := utils.Json.Get(body, "result").ToBool()
 	if !result {
-		return nil, errors.New(jsoniter.Get(body, "error", "msg").ToString())
+		return nil, errors.New(utils.Json.Get(body, "error", "msg").ToString())
 	}
 	return body, nil
 }

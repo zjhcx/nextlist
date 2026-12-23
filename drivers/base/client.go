@@ -1,12 +1,12 @@
 package base
 
 import (
-	"crypto/tls"
 	"net/http"
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/net"
+	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/go-resty/resty/v2"
 )
 
@@ -14,6 +14,7 @@ var (
 	NoRedirectClient *resty.Client
 	RestyClient      *resty.Client
 	HttpClient       *http.Client
+	sharedTransport  *http.Transport
 )
 
 var DefaultTimeout = time.Second * 30
@@ -21,12 +22,32 @@ var DefaultTimeout = time.Second * 30
 const UserAgent = "Mozilla/5.0 (Macintosh; Apple macOS 26_1_0) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/142.0.0.0 OpenList/425.6.30"
 const UserAgentNT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/142.0.0.0 OpenList/425.6.30"
 
+func tlsInsecureSkipVerify() bool {
+	return conf.Conf != nil && conf.Conf.TlsInsecureSkipVerify
+}
+
+func getSharedTransport() *http.Transport {
+	if sharedTransport != nil {
+		return sharedTransport
+	}
+	return net.NewOptimizedTransport(tlsInsecureSkipVerify())
+}
+
+func configureRestyClient(client *resty.Client) *resty.Client {
+	client.SetTransport(getSharedTransport())
+	client.JSONMarshal = utils.Json.Marshal
+	client.JSONUnmarshal = utils.Json.Unmarshal
+	return client
+}
+
 func InitClient() {
-	NoRedirectClient = resty.New().SetRedirectPolicy(
+	sharedTransport = net.NewOptimizedTransport(tlsInsecureSkipVerify())
+
+	NoRedirectClient = configureRestyClient(resty.New().SetRedirectPolicy(
 		resty.RedirectPolicyFunc(func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		}),
-	).SetTLSClientConfig(&tls.Config{InsecureSkipVerify: conf.Conf.TlsInsecureSkipVerify})
+	))
 	NoRedirectClient.SetHeader("user-agent", UserAgent)
 	net.SetRestyProxyIfConfigured(NoRedirectClient)
 
@@ -35,12 +56,11 @@ func InitClient() {
 }
 
 func NewRestyClient() *resty.Client {
-	client := resty.New().
+	client := configureRestyClient(resty.New().
 		SetHeader("user-agent", UserAgent).
 		SetRetryCount(3).
 		SetRetryResetReaders(true).
-		SetTimeout(DefaultTimeout).
-		SetTLSClientConfig(&tls.Config{InsecureSkipVerify: conf.Conf.TlsInsecureSkipVerify})
+		SetTimeout(DefaultTimeout))
 
 	net.SetRestyProxyIfConfigured(client)
 	return client

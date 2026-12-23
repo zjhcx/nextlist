@@ -35,7 +35,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils/random"
 	"github.com/avast/retry-go"
 	"github.com/go-resty/resty/v2"
-	jsoniter "github.com/json-iterator/go"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -489,7 +488,7 @@ func (d *Yun139) getLink(contentId string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return jsoniter.Get(res, "data", "downloadURL").ToString(), nil
+	return utils.Json.Get(res, "data", "downloadURL").ToString(), nil
 }
 
 func (d *Yun139) familyGetLink(contentId string, path string) (string, error) {
@@ -502,7 +501,7 @@ func (d *Yun139) familyGetLink(contentId string, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return jsoniter.Get(res, "data", "downloadURL").ToString(), nil
+	return utils.Json.Get(res, "data", "downloadURL").ToString(), nil
 }
 
 func (d *Yun139) groupGetLink(contentId string, path string) (string, error) {
@@ -516,7 +515,7 @@ func (d *Yun139) groupGetLink(contentId string, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return jsoniter.Get(res, "data", "downloadURL").ToString(), nil
+	return utils.Json.Get(res, "data", "downloadURL").ToString(), nil
 }
 
 var shareAesKeyHex = hex.EncodeToString([]byte("PVGDwmcvfs1uV3d1"))
@@ -788,7 +787,7 @@ func linkExpiration(u string) *time.Duration {
 		q := parsed.Query()
 		if signed, err := time.Parse("20060102T150405Z", q.Get("X-Amz-Date")); err == nil {
 			if seconds, err := strconv.ParseInt(q.Get("X-Amz-Expires"), 10, 64); err == nil && seconds > 0 {
-				ttl = time.Until(signed.Add(time.Duration(seconds) * time.Second)) - time.Minute
+				ttl = time.Until(signed.Add(time.Duration(seconds)*time.Second)) - time.Minute
 			}
 		}
 	}
@@ -1055,14 +1054,14 @@ func (d *Yun139) personalGetLink(fileId string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cdnUrl := jsoniter.Get(res, "data", "cdnUrl").ToString()
+	cdnUrl := utils.Json.Get(res, "data", "cdnUrl").ToString()
 	if cdnUrl != "" {
-		cdnSwitch := jsoniter.Get(res, "data", "cdnSwitch").ToBool()
+		cdnSwitch := utils.Json.Get(res, "data", "cdnSwitch").ToBool()
 		if cdnSwitch {
 			return cdnUrl, nil
 		}
 	}
-	return jsoniter.Get(res, "data", "url").ToString(), nil
+	return utils.Json.Get(res, "data", "url").ToString(), nil
 }
 
 func (d *Yun139) getAuthorization() string {
@@ -1547,7 +1546,7 @@ func (d *Yun139) step2_get_single_token(sid string) (string, error) {
 	log.Debugf("DEBUG: 换passid 响应 Headers: %+v", res.Header())
 	log.Debugf("DEBUG: 换passid 响应 Body: %s...", res.String()[:min(len(res.String()), 500)])
 
-	dycpwd := jsoniter.Get(res.Body(), "var", "artifact").ToString()
+	dycpwd := utils.Json.Get(res.Body(), "var", "artifact").ToString()
 	if dycpwd == "" {
 		return "", errors.New("failed to extract dycpwd from artifact exchange response")
 	}
@@ -1659,11 +1658,11 @@ func sortedJsonStringify(obj interface{}) (string, error) {
 	case string:
 		// 尝试解析为 JSON，如果成功则递归处理
 		var parsed interface{}
-		if err := jsoniter.Unmarshal([]byte(v), &parsed); err == nil {
+		if err := utils.Json.Unmarshal([]byte(v), &parsed); err == nil {
 			return sortedJsonStringify(parsed)
 		}
 		// 如果不是 JSON 字符串，则直接返回 JSON 字符串化的结果
-		return jsoniter.MarshalToString(v)
+		return utils.Json.MarshalToString(v)
 	case int, float64, bool:
 		return fmt.Sprintf("%v", v), nil
 	case []interface{}:
@@ -1690,8 +1689,8 @@ func sortedJsonStringify(obj interface{}) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			// Use jsoniter.MarshalToString for the key to ensure it's quoted correctly
-			keyStr, err := jsoniter.MarshalToString(key)
+			// Use utils.Json.MarshalToString for the key to ensure it's quoted correctly
+			keyStr, err := utils.Json.MarshalToString(key)
 			if err != nil {
 				return "", err
 			}
@@ -1701,7 +1700,7 @@ func sortedJsonStringify(obj interface{}) (string, error) {
 	default:
 		// Fallback for other types, e.g., numbers, booleans, or unhandled complex types
 		// Use jsoniter's default marshalling for these
-		return jsoniter.MarshalToString(v)
+		return utils.Json.MarshalToString(v)
 	}
 }
 
@@ -1820,7 +1819,7 @@ func (d *Yun139) step3_third_party_login(dycpwd string) (string, error) {
 		return "", fmt.Errorf("step3 encrypted request failed: %w", err)
 	}
 
-	hexInner := jsoniter.Get(decryptedLayer1StrBytes, "data").ToString()
+	hexInner := utils.Json.Get(decryptedLayer1StrBytes, "data").ToString()
 	if hexInner == "" {
 		return "", errors.New("missing data field in first layer decryption result")
 	}
@@ -1842,15 +1841,15 @@ func (d *Yun139) step3_third_party_login(dycpwd string) (string, error) {
 	log.Debugf("DEBUG: 最终解密结果: %s", string(finalJsonStrBytes))
 
 	// 提取 authToken
-	authToken := jsoniter.Get(finalJsonStrBytes, "authToken").ToString()
+	authToken := utils.Json.Get(finalJsonStrBytes, "authToken").ToString()
 	if authToken == "" {
 		return "", errors.New("failed to extract authToken from final decryption result")
 	}
 	log.Debugf("DEBUG: 提取到 authToken: %s", authToken)
 
 	// 提取 account 和 userDomainId
-	account := jsoniter.Get(finalJsonStrBytes, "account").ToString()
-	userDomainId := jsoniter.Get(finalJsonStrBytes, "userDomainId").ToString()
+	account := utils.Json.Get(finalJsonStrBytes, "account").ToString()
+	userDomainId := utils.Json.Get(finalJsonStrBytes, "userDomainId").ToString()
 
 	if account == "" || userDomainId == "" {
 		return "", errors.New("failed to extract account or userDomainId from final decryption result")
