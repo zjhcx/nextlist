@@ -109,6 +109,7 @@ func Init(e *gin.Engine) {
 	public.Any("/archive_extensions", handles.ArchiveExtensions)
 	public.Any("/init_status", handles.InitStatus)
 	public.POST("/init/setup", handles.InitSetup)
+	public.GET("/download_stats", handles.PublicDownloadStats)
 
 	_fs(auth.Group("/fs"))
 	fsAndShare(api.Group("/fs", middlewares.Auth(true)))

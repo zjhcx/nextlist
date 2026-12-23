@@ -23,6 +23,7 @@ const (
 	HideStorageDetails             = "hide_storage_details"
 	HideStorageDetailsInManagePage = "hide_storage_details_in_manage_page"
 	StorageDetailsTimeoutSeconds   = "storage_details_timeout_seconds"
+	ShowDownloadStats              = "show_download_stats"
 
 	// preview
 	TextTypes                     = "text_types"

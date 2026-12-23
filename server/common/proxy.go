@@ -125,19 +125,27 @@ func (iw *InterceptResponseWriter) Write(p []byte) (int, error) {
 
 type WrittenResponseWriter struct {
 	http.ResponseWriter
-	written bool
+	written      bool
+	writtenBytes int64
 }
 
 func (ww *WrittenResponseWriter) Write(p []byte) (int, error) {
 	n, err := ww.ResponseWriter.Write(p)
-	if !ww.written && n > 0 {
-		ww.written = true
+	if n > 0 {
+		if !ww.written {
+			ww.written = true
+		}
+		ww.writtenBytes += int64(n)
 	}
 	return n, err
 }
 
 func (ww *WrittenResponseWriter) IsWritten() bool {
 	return ww.written
+}
+
+func (ww *WrittenResponseWriter) BytesWritten() int64 {
+	return ww.writtenBytes
 }
 
 func GenerateDownProxyURL(storage *model.Storage, reqPath string) string {

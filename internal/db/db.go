@@ -15,7 +15,7 @@ func Init(d *gorm.DB) {
 	if err := migrateWebDAVProperties(); err != nil {
 		log.Fatalf("failed migrate webdav_properties: %s", err.Error())
 	}
-	err := AutoMigrate(new(model.UserSession), new(model.Storage), new(model.User), new(model.Meta), new(model.SettingItem), new(model.SearchNode), new(model.TaskItem), new(model.SSHPublicKey), new(model.SharingDB), new(model.WebDAVProperty))
+	err := AutoMigrate(new(model.UserSession), new(model.Storage), new(model.User), new(model.Meta), new(model.SettingItem), new(model.SearchNode), new(model.TaskItem), new(model.SSHPublicKey), new(model.SharingDB), new(model.WebDAVProperty), new(model.DownloadStats))
 	if err != nil {
 		log.Fatalf("failed migrate database: %s", err.Error())
 	}
@@ -36,6 +36,9 @@ func GetDb() *gorm.DB {
 }
 
 func Close() {
+	if err := FlushDownloadStats(); err != nil {
+		log.Warnf("failed to flush download stats on close: %s", err.Error())
+	}
 	log.Info("closing db")
 	sqlDB, err := db.DB()
 	if err != nil {

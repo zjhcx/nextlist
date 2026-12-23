@@ -2,10 +2,13 @@ package handles
 
 import (
 	"errors"
+	"net/http"
 	stdpath "path"
 	"slices"
+	"strings"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
+	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/fs"
@@ -17,6 +20,14 @@ import (
 	"github.com/gin-gonic/gin"
 	log "github.com/sirupsen/logrus"
 )
+
+func shouldCountDownload(req *http.Request) bool {
+	if req == nil || req.Method != http.MethodGet {
+		return false
+	}
+	rangeHeader := strings.TrimSpace(req.Header.Get("Range"))
+	return rangeHeader == "" || strings.HasPrefix(rangeHeader, "bytes=0-")
+}
 
 func Down(c *gin.Context) {
 	rawPath := c.Request.Context().Value(conf.PathKey).(string)
@@ -57,6 +68,9 @@ func Proxy(c *gin.Context) {
 	if forceProxy || canProxy(storage, filename) {
 		if _, ok := c.GetQuery("d"); !ok {
 			if url := common.GenerateDownProxyURL(storage.GetStorage(), rawPath); url != "" {
+				if shouldCountDownload(c.Request) {
+					db.RecordDownload(1, 0)
+				}
 				c.Redirect(302, url)
 				return
 			}
@@ -92,6 +106,9 @@ func redirect(c *gin.Context, link *model.Link) {
 			return
 		}
 	}
+	if shouldCountDownload(c.Request) {
+		db.RecordDownload(1, 0)
+	}
 	c.Redirect(302, link.URL)
 }
 
@@ -114,6 +131,13 @@ func proxy(c *gin.Context, link *model.Link, file model.Obj, proxyRange bool) {
 	}
 	Writer := &common.WrittenResponseWriter{ResponseWriter: c.Writer}
 	err = common.Proxy(Writer, c.Request, link, file)
+	if c.Request.Method == http.MethodGet && Writer.IsWritten() {
+		var count int64
+		if shouldCountDownload(c.Request) {
+			count = 1
+		}
+		db.RecordDownload(count, Writer.BytesWritten())
+	}
 	if err == nil {
 		return
 	}

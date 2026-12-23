@@ -136,6 +136,7 @@
   "share_preview_download_by_default": "分享默认情况下以 Download 方式预览文件",
   "share_summary_content": "分享链接复制内容",
   "show_disk_usage_in_plain_text": "以普通文本展示磁盘空间用量",
+  "show_download_stats": "在底部显示下载量统计",
   "sign_all": "签名所有",
   "site_title": "网站标题",
   "sso_application_name": "SSO 应用名称",
