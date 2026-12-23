@@ -372,7 +372,9 @@
   },
   "footer": {
     "powered_by": "由 OpenList 驱动",
-    "manage": "管理"
+    "manage": "管理",
+    "download_count": "总下载 {{count}} 次",
+    "download_traffic": "已传输 {{size}}"
   },
   "search": {
     "search": "搜索",

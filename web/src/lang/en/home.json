@@ -373,7 +373,9 @@
   },
   "footer": {
     "powered_by": "Powered by OpenList",
-    "manage": "Manage"
+    "manage": "Manage",
+    "download_count": "{{count}} downloads",
+    "download_traffic": "{{size}} transferred"
   },
   "search": {
     "search": "Search",

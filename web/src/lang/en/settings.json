@@ -136,6 +136,7 @@
   "share_preview_download_by_default": "Share preview download by default",
   "share_summary_content": "Share summary content",
   "show_disk_usage_in_plain_text": "Show disk usage in plain text",
+  "show_download_stats": "Show download statistics in footer",
   "sign_all": "Sign all",
   "site_title": "Site title",
   "sso_application_name": "SSO application name",
