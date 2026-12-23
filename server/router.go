@@ -16,11 +16,17 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/server/static"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 	"github.com/cloudwego/hertz/pkg/route"
 	"github.com/hertz-contrib/cors"
 )
 
 func Init(e *server.Hertz) {
+	// Tune Hertz's streaming copy buffer pool from the 4 KiB default to 128 KiB
+	// to cut read/write/flush syscalls by 32x on large file streaming responses.
+	hutils.CopyBufPool.New = func() any {
+		return make([]byte, 128*1024)
+	}
 	if !slices.Contains([]string{"", "/"}, conf.URL.Path) {
 		e.GET("/", func(ctx context.Context, c *app.RequestContext) {
 			c.Redirect(302, []byte(conf.URL.Path))
