@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/cache"
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
@@ -16,6 +17,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/fs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/net"
+	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
@@ -90,6 +92,15 @@ func Proxy(ctx context.Context, c *app.RequestContext) {
 					db.RecordDownload(1, 0)
 				}
 				c.Redirect(302, []byte(downProxyURL))
+				return
+			}
+		}
+		if inm := string(c.GetHeader("If-None-Match")); inm != "" {
+			if etag, ok := op.Cache.GetCachedObjectETag(storage, rawPath); ok && cache.MatchesETag(inm, etag) {
+				op.Cache.RecordMetaNotModified()
+				c.Response.Header.Set("ETag", etag)
+				c.Response.Header.SetStatusCode(http.StatusNotModified)
+				c.Response.SkipBody = true
 				return
 			}
 		}

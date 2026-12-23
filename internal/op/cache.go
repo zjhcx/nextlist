@@ -1,6 +1,7 @@
 package op
 
 import (
+	"fmt"
 	stdpath "path"
 	"sync"
 	"time"
@@ -121,6 +122,75 @@ func (cm *CacheManager) ClearDeleted(storage driver.Driver, path string) {
 // InvalidateMeta removes cached object metadata for path.
 func (cm *CacheManager) InvalidateMeta(storage driver.Driver, path string) {
 	cm.objMetaCache.Delete(Key(storage, path))
+}
+
+// ComputeObjETag returns a deterministic strong quoted ETag for an object,
+// using its strongest available content hash or falling back to second-precision
+// mtime and size.
+func ComputeObjETag(obj model.Obj) string {
+	if obj == nil {
+		return ""
+	}
+	hash := ""
+	for _, v := range obj.GetHash().Export() {
+		if v > hash {
+			hash = v
+		}
+	}
+	if len(hash) > 0 {
+		return `"` + hash + `"`
+	}
+	return fmt.Sprintf(`"%x-%x"`, obj.ModTime().Unix(), obj.GetSize())
+}
+
+// ComputeDirETag returns a strong quoted ETag representing a directory listing.
+func ComputeDirETag(objs []model.Obj) string {
+	parts := make([]string, 0, len(objs)*3)
+	for _, obj := range objs {
+		parts = append(parts, obj.GetName(), obj.ModTime().UTC().Format("20060102150405"), ComputeObjETag(obj))
+	}
+	return cache.ComputeETag(parts...)
+}
+
+// GetDirETag returns the cached ETag for a directory listing (fresh or stale).
+func (cm *CacheManager) GetDirETag(storage driver.Driver, dirPath string) (string, bool) {
+	if storage.Config().NoCache {
+		return "", false
+	}
+	dc, state := cm.dirCache.GetState(Key(storage, dirPath))
+	if state == cache.CacheMiss || dc == nil {
+		return "", false
+	}
+	return dc.ETag(), true
+}
+
+// GetCachedObjectETag returns a cached ETag for a file from objMetaCache or
+// its parent directory cache (fresh or stale) without querying upstream.
+func (cm *CacheManager) GetCachedObjectETag(storage driver.Driver, path string) (string, bool) {
+	if storage.Config().NoCache {
+		return "", false
+	}
+	path = utils.FixAndCleanPath(path)
+	if cm.IsDeleted(storage, path) {
+		return "", false
+	}
+	if obj, state := cm.objMetaCache.GetState(Key(storage, path)); state != cache.CacheMiss && obj != nil {
+		return ComputeObjETag(obj), true
+	}
+	dir, name := stdpath.Split(path)
+	if dc, state := cm.dirCache.GetState(Key(storage, dir)); state != cache.CacheMiss && dc != nil {
+		for _, f := range dc.GetSortedObjects(storage) {
+			if f.GetName() == name {
+				return ComputeObjETag(f), true
+			}
+		}
+	}
+	return "", false
+}
+
+// RecordMetaNotModified increments the 304 Not Modified counter for metadata/ETag hits.
+func (cm *CacheManager) RecordMetaNotModified() {
+	cm.objMetaCache.RecordNotModified()
 }
 
 // recursively delete directory and its children from dirCache, objMetaCache, and linkCache
@@ -251,6 +321,7 @@ func (cm *CacheManager) ClearAll() {
 type directoryCache struct {
 	objs   []model.Obj
 	sorted []model.Obj
+	etag   string
 	mu     sync.RWMutex
 
 	dirtyFlags uint8
@@ -267,7 +338,23 @@ func newDirectoryCache(objs []model.Obj) *directoryCache {
 	return &directoryCache{
 		objs:   objs,
 		sorted: sorted,
+		etag:   ComputeDirETag(objs),
 	}
+}
+
+// ETag returns the cached ETag for this directory snapshot.
+func (dc *directoryCache) ETag() string {
+	dc.mu.RLock()
+	etag := dc.etag
+	dirty := dc.dirtyFlags != 0
+	dc.mu.RUnlock()
+	if !dirty && etag != "" {
+		return etag
+	}
+	dc.mu.Lock()
+	defer dc.mu.Unlock()
+	dc.etag = ComputeDirETag(dc.objs)
+	return dc.etag
 }
 
 func (dc *directoryCache) RemoveObject(name string) {
@@ -276,6 +363,7 @@ func (dc *directoryCache) RemoveObject(name string) {
 	for i, obj := range dc.objs {
 		if obj.GetName() == name {
 			dc.objs = append(dc.objs[:i], dc.objs[i+1:]...)
+			dc.etag = ""
 			dc.dirtyFlags |= dirtyRemove
 			break
 		}
@@ -285,6 +373,7 @@ func (dc *directoryCache) RemoveObject(name string) {
 func (dc *directoryCache) UpdateObject(oldName string, newObj model.Obj) {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
+	dc.etag = ""
 	if oldName != "" {
 		for i, obj := range dc.objs {
 			if obj.GetName() == oldName {

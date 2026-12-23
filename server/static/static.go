@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
+	"github.com/OpenListTeam/OpenList/v4/internal/cache"
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
@@ -217,6 +218,13 @@ func ManifestJSON(ctx context.Context, c *app.RequestContext) {
 		c.JSON(http.StatusInternalServerError, hutils.H{"error": "Failed to generate manifest"})
 		return
 	}
+	etag := cache.ComputeETag(string(data))
+	c.Header("ETag", etag)
+	if cache.MatchesETag(string(c.GetHeader("If-None-Match")), etag) {
+		c.Response.Header.SetStatusCode(http.StatusNotModified)
+		c.Response.SkipBody = true
+		return
+	}
 	c.Data(http.StatusOK, "application/json", data)
 }
 
@@ -244,9 +252,21 @@ func serveStaticFileFS(sub fs.FS) app.HandlerFunc {
 		}
 
 		c.Header("Cache-Control", "public, max-age=15552000")
+		size := info.Size()
 		modTime := info.ModTime().UTC()
+		etag := fmt.Sprintf(`"%x-%x"`, modTime.Unix(), size)
+		c.Header("ETag", etag)
 		if !modTime.IsZero() && !modTime.Equal(time.Unix(0, 0).UTC()) {
 			c.Header("Last-Modified", modTime.Format(http.TimeFormat))
+		}
+
+		if cache.MatchesETag(string(c.GetHeader("If-None-Match")), etag) {
+			_ = f.Close()
+			c.Response.Header.SetStatusCode(http.StatusNotModified)
+			c.Response.SkipBody = true
+			return
+		}
+		if !modTime.IsZero() && !modTime.Equal(time.Unix(0, 0).UTC()) {
 			if ims := string(c.GetHeader("If-Modified-Since")); ims != "" {
 				if t, parseErr := http.ParseTime(ims); parseErr == nil && !modTime.Truncate(time.Second).After(t.UTC()) {
 					_ = f.Close()
@@ -257,7 +277,6 @@ func serveStaticFileFS(sub fs.FS) app.HandlerFunc {
 			}
 		}
 
-		size := info.Size()
 		contentType := utils.GetMimeType(info.Name())
 		c.Response.Header.Set("Content-Type", contentType)
 		c.Response.Header.Set("Content-Length", strconv.FormatInt(size, 10))
