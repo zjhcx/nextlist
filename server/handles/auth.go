@@ -2,6 +2,7 @@ package handles
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"image/png"
@@ -12,7 +13,8 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/OpenListTeam/go-cache"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 	"github.com/pquerna/otp/totp"
 	"gorm.io/gorm"
 )
@@ -24,27 +26,27 @@ type LoginReq struct {
 }
 
 // Login Deprecated
-func Login(c *gin.Context) {
+func Login(ctx context.Context, c *app.RequestContext) {
 	var req LoginReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
 	req.Password = model.StaticHash(req.Password)
-	loginHash(c, &req)
+	loginHash(ctx, c, &req)
 }
 
 // LoginHash login with password hashed by sha256
-func LoginHash(c *gin.Context) {
+func LoginHash(ctx context.Context, c *app.RequestContext) {
 	var req LoginReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	loginHash(c, &req)
+	loginHash(ctx, c, &req)
 }
 
-func loginHash(c *gin.Context, req *LoginReq) {
+func loginHash(ctx context.Context, c *app.RequestContext, req *LoginReq) {
 	// check count of login
 	ip := c.ClientIP()
 	count, ok := model.LoginCache.Get(ip)
@@ -84,7 +86,7 @@ func loginHash(c *gin.Context, req *LoginReq) {
 		common.ErrorResp(c, err, 500, true)
 		return
 	}
-	common.SuccessResp(c, gin.H{"token": token})
+	common.SuccessResp(c, hutils.H{"token": token})
 	model.LoginCache.Del(ip)
 }
 
@@ -95,8 +97,8 @@ type UserResp struct {
 
 // CurrentUser get current user by token
 // if token is empty, return guest user
-func CurrentUser(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+func CurrentUser(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
 	userResp := UserResp{
 		User: *user,
 	}
@@ -107,20 +109,20 @@ func CurrentUser(c *gin.Context) {
 	common.SuccessResp(c, userResp)
 }
 
-func UpdateCurrent(c *gin.Context) {
+func UpdateCurrent(ctx context.Context, c *app.RequestContext) {
 	var req model.User
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if user.IsGuest() {
 		common.ErrorStrResp(c, model.GuestCannotUpdateProfile, 403)
 		return
 	}
 	ssoID := req.SsoID
 	if req.SsoID != "" && req.SsoID != user.SsoID {
-		claims, err := parseSSOBindingToken(c, req.SsoID, ssoBindingProofPurpose)
+		claims, err := parseSSOBindingToken(ctx, c, req.SsoID, ssoBindingProofPurpose)
 		if err != nil {
 			common.ErrorStrResp(c, "invalid or expired SSO binding proof", 400)
 			return
@@ -148,8 +150,8 @@ func UpdateCurrent(c *gin.Context) {
 	}
 }
 
-func Generate2FA(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+func Generate2FA(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if user.IsGuest() {
 		common.ErrorStrResp(c, model.GuestCannotGenerate2FA, 403)
 		return
@@ -171,7 +173,7 @@ func Generate2FA(c *gin.Context) {
 	var buf bytes.Buffer
 	png.Encode(&buf, img)
 	b64 := base64.StdEncoding.EncodeToString(buf.Bytes())
-	common.SuccessResp(c, gin.H{
+	common.SuccessResp(c, hutils.H{
 		"qr":     "data:image/png;base64," + b64,
 		"secret": key.Secret(),
 	})
@@ -182,13 +184,13 @@ type Verify2FAReq struct {
 	Secret string `json:"secret" binding:"required"`
 }
 
-func Verify2FA(c *gin.Context) {
+func Verify2FA(ctx context.Context, c *app.RequestContext) {
 	var req Verify2FAReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if user.IsGuest() {
 		common.ErrorStrResp(c, model.GuestCannotGenerate2FA, 403)
 		return
@@ -205,8 +207,8 @@ func Verify2FA(c *gin.Context) {
 	}
 }
 
-func LogOut(c *gin.Context) {
-	err := common.InvalidateToken(c.GetHeader("Authorization"))
+func LogOut(ctx context.Context, c *app.RequestContext) {
+	err := common.InvalidateToken(string(c.GetHeader("Authorization")))
 	if err != nil {
 		common.ErrorResp(c, err, 500)
 	} else {

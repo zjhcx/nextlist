@@ -1,28 +1,28 @@
 package middlewares
 
 import (
+	"context"
+	"errors"
 	"net/url"
 	stdpath "path"
-
-	"errors"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
-func FsUp(c *gin.Context) {
-	path := c.GetHeader("File-Path")
+func FsUp(ctx context.Context, c *app.RequestContext) {
+	path := string(c.GetHeader("File-Path"))
 	path, err := url.PathUnescape(path)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		c.Abort()
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	path, err = user.JoinPath(path)
 	if err != nil {
 		common.ErrorResp(c, err, 403)
@@ -45,5 +45,5 @@ func FsUp(c *gin.Context) {
 		c.Abort()
 		return
 	}
-	c.Next()
+	c.Next(ctx)
 }

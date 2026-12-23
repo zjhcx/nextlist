@@ -5,7 +5,7 @@ import (
 
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 	pkgerr "github.com/pkg/errors"
 	log "github.com/sirupsen/logrus"
 )
@@ -59,7 +59,7 @@ func ClassifyAuthError(err error) AuthFailure {
 }
 
 // ErrorUserLookupResp writes a JSON API error for a failed user lookup.
-func ErrorUserLookupResp(c *gin.Context, err error) AuthFailure {
+func ErrorUserLookupResp(c *app.RequestContext, err error) AuthFailure {
 	failure := ClassifyUserLookupError(err)
 	if failure.Code >= 500 {
 		// Log the driver error server-side. Unauthenticated clients only see
@@ -72,7 +72,7 @@ func ErrorUserLookupResp(c *gin.Context, err error) AuthFailure {
 
 // ErrorDatabaseOrInternal maps lock contention to 503 and hides other
 // database errors from the client.
-func ErrorDatabaseOrInternal(c *gin.Context, err error) {
+func ErrorDatabaseOrInternal(c *app.RequestContext, err error) {
 	if errs.IsDatabaseBusy(err) {
 		ErrorUserLookupResp(c, err)
 		return

@@ -8,7 +8,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/google/uuid"
 )
@@ -21,7 +21,7 @@ type UserClaims struct {
 	jwt.RegisteredClaims
 }
 
-func GenerateToken(user *model.User, contexts ...*gin.Context) (tokenString string, err error) {
+func GenerateToken(user *model.User, contexts ...*app.RequestContext) (tokenString string, err error) {
 	claim := UserClaims{
 		Username: user.Username,
 		PwdTS:    user.PwdTS,
@@ -40,7 +40,7 @@ func GenerateToken(user *model.User, contexts ...*gin.Context) (tokenString stri
 		CreatedAt: time.Now(), LastActiveAt: time.Now(), ExpiresAt: claim.ExpiresAt.Time}
 	if len(contexts) > 0 && contexts[0] != nil {
 		session.IP = contexts[0].ClientIP()
-		session.UserAgent = contexts[0].Request.UserAgent()
+		session.UserAgent = string(contexts[0].UserAgent())
 	}
 	if err = db.CreateUserSession(&session); err != nil {
 		return "", err

@@ -9,7 +9,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/search"
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -19,7 +19,7 @@ type UpdateIndexReq struct {
 	//IgnorePaths []string `json:"ignore_paths"`
 }
 
-func BuildIndex(c *gin.Context) {
+func BuildIndex(ctx context.Context, c *app.RequestContext) {
 	if search.Running() {
 		common.ErrorStrResp(c, "index is running", 400)
 		return
@@ -40,9 +40,9 @@ func BuildIndex(c *gin.Context) {
 	common.SuccessResp(c)
 }
 
-func UpdateIndex(c *gin.Context) {
+func UpdateIndex(ctx context.Context, c *app.RequestContext) {
 	var req UpdateIndexReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -50,7 +50,7 @@ func UpdateIndex(c *gin.Context) {
 		common.ErrorStrResp(c, "index is running", 400)
 		return
 	}
-	if !search.Config(c).AutoUpdate {
+	if !search.Config(ctx).AutoUpdate {
 		common.ErrorStrResp(c, "update is not supported for current index", 400)
 		return
 	}
@@ -92,7 +92,7 @@ func UpdateIndex(c *gin.Context) {
 	common.SuccessResp(c)
 }
 
-func StopIndex(c *gin.Context) {
+func StopIndex(ctx context.Context, c *app.RequestContext) {
 	quit := search.Quit.Load()
 	if quit == nil {
 		common.ErrorStrResp(c, "index is not running", 400)
@@ -105,12 +105,12 @@ func StopIndex(c *gin.Context) {
 	common.SuccessResp(c)
 }
 
-func ClearIndex(c *gin.Context) {
+func ClearIndex(ctx context.Context, c *app.RequestContext) {
 	if search.Running() {
 		common.ErrorStrResp(c, "index is running", 400)
 		return
 	}
-	search.Clear(c)
+	search.Clear(ctx)
 	search.WriteProgress(&model.IndexProgress{
 		ObjCount:     0,
 		IsDone:       true,
@@ -120,7 +120,7 @@ func ClearIndex(c *gin.Context) {
 	common.SuccessResp(c)
 }
 
-func GetProgress(c *gin.Context) {
+func GetProgress(ctx context.Context, c *app.RequestContext) {
 	progress, err := search.Progress()
 	if err != nil {
 		common.ErrorResp(c, err, 500)

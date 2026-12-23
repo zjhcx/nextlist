@@ -1,36 +1,38 @@
 package middlewares
 
 import (
+	"context"
 	"slices"
 	"strings"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
-func StoragesLoaded(c *gin.Context) {
+func StoragesLoaded(ctx context.Context, c *app.RequestContext) {
 	if !conf.StoragesLoaded {
-		if slices.Contains([]string{"", "/", "/favicon.ico"}, c.Request.URL.Path) {
-			c.Next()
+		reqPath := string(c.URI().Path())
+		if slices.Contains([]string{"", "/", "/favicon.ico"}, reqPath) {
+			c.Next(ctx)
 			return
 		}
 		paths := []string{"/assets", "/images", "/streamer", "/static"}
-		for _, path := range paths {
-			if strings.HasPrefix(c.Request.URL.Path, path) {
-				c.Next()
+		for _, p := range paths {
+			if strings.HasPrefix(reqPath, p) {
+				c.Next(ctx)
 				return
 			}
 		}
 		select {
 		case <-conf.StoragesLoadSignal():
-		case <-c.Request.Context().Done():
+		case <-ctx.Done():
 			c.Abort()
 			return
 		}
 	}
-	common.GinAppendValues(c,
-		conf.ApiUrlKey, common.GetApiUrlFromRequest(c.Request),
+	ctx = common.ContentWithValues(ctx,
+		conf.ApiUrlKey, common.GetApiUrlFromHertz(c),
 	)
-	c.Next()
+	c.Next(ctx)
 }

@@ -1,9 +1,10 @@
 package handles
 
 import (
+	"context"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
 type ManualScanReq struct {
@@ -11,9 +12,9 @@ type ManualScanReq struct {
 	Limit float64 `json:"limit"`
 }
 
-func StartManualScan(c *gin.Context) {
+func StartManualScan(ctx context.Context, c *app.RequestContext) {
 	var req ManualScanReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -24,7 +25,7 @@ func StartManualScan(c *gin.Context) {
 	common.SuccessResp(c)
 }
 
-func StopManualScan(c *gin.Context) {
+func StopManualScan(ctx context.Context, c *app.RequestContext) {
 	if !op.ManualScanRunning() {
 		common.ErrorStrResp(c, "manual scan is not running", 400)
 		return
@@ -38,7 +39,7 @@ type ManualScanResp struct {
 	IsDone   bool   `json:"is_done"`
 }
 
-func GetManualScanProgress(c *gin.Context) {
+func GetManualScanProgress(ctx context.Context, c *app.RequestContext) {
 	ret := ManualScanResp{
 		ObjCount: op.ScannedCount.Load(),
 		IsDone:   !op.ManualScanRunning(),

@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"strconv"
 	"strings"
 
@@ -8,7 +9,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
 type SSHKeyAddReq struct {
@@ -16,14 +17,14 @@ type SSHKeyAddReq struct {
 	Key   string `json:"key" binding:"required"`
 }
 
-func AddMyPublicKey(c *gin.Context) {
-	userObj, ok := c.Request.Context().Value(conf.UserKey).(*model.User)
+func AddMyPublicKey(ctx context.Context, c *app.RequestContext) {
+	userObj, ok := ctx.Value(conf.UserKey).(*model.User)
 	if !ok || userObj.IsGuest() {
 		common.ErrorStrResp(c, "user invalid", 401)
 		return
 	}
 	var req SSHKeyAddReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorStrResp(c, "request invalid", 400)
 		return
 	}
@@ -47,17 +48,17 @@ func AddMyPublicKey(c *gin.Context) {
 	common.SuccessResp(c)
 }
 
-func ListMyPublicKey(c *gin.Context) {
-	userObj, ok := c.Request.Context().Value(conf.UserKey).(*model.User)
+func ListMyPublicKey(ctx context.Context, c *app.RequestContext) {
+	userObj, ok := ctx.Value(conf.UserKey).(*model.User)
 	if !ok || userObj.IsGuest() {
 		common.ErrorStrResp(c, "user invalid", 401)
 		return
 	}
-	list(c, userObj)
+	list(ctx, c, userObj)
 }
 
-func DeleteMyPublicKey(c *gin.Context) {
-	userObj, ok := c.Request.Context().Value(conf.UserKey).(*model.User)
+func DeleteMyPublicKey(ctx context.Context, c *app.RequestContext) {
+	userObj, ok := ctx.Value(conf.UserKey).(*model.User)
 	if !ok || userObj.IsGuest() {
 		common.ErrorStrResp(c, "user invalid", 401)
 		return
@@ -80,7 +81,7 @@ func DeleteMyPublicKey(c *gin.Context) {
 	common.SuccessResp(c)
 }
 
-func ListPublicKeys(c *gin.Context) {
+func ListPublicKeys(ctx context.Context, c *app.RequestContext) {
 	userId, err := strconv.Atoi(c.Query("uid"))
 	if err != nil {
 		common.ErrorStrResp(c, "user id format invalid", 400)
@@ -91,10 +92,10 @@ func ListPublicKeys(c *gin.Context) {
 		common.ErrorStrResp(c, "user invalid", 404)
 		return
 	}
-	list(c, userObj)
+	list(ctx, c, userObj)
 }
 
-func DeletePublicKey(c *gin.Context) {
+func DeletePublicKey(ctx context.Context, c *app.RequestContext) {
 	keyId, err := strconv.Atoi(c.Query("id"))
 	if err != nil {
 		common.ErrorStrResp(c, "id format invalid", 400)
@@ -108,9 +109,9 @@ func DeletePublicKey(c *gin.Context) {
 	common.SuccessResp(c)
 }
 
-func list(c *gin.Context, userObj *model.User) {
+func list(ctx context.Context, c *app.RequestContext, userObj *model.User) {
 	var req model.PageReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}

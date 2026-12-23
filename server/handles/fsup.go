@@ -2,6 +2,7 @@ package handles
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,12 +23,13 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/torrent"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 )
 
-func getLastModified(c *gin.Context) time.Time {
+func getLastModified(ctx context.Context, c *app.RequestContext) time.Time {
 	now := time.Now()
-	lastModifiedStr := c.GetHeader("Last-Modified")
+	lastModifiedStr := string(c.GetHeader("Last-Modified"))
 	lastModifiedMillisecond, err := strconv.ParseInt(lastModifiedStr, 10, 64)
 	if err != nil {
 		return now
@@ -44,29 +46,50 @@ func shouldIgnoreSystemFile(filename string) bool {
 	return false
 }
 
-func FsStream(c *gin.Context) {
-	defer func() {
-		if n, _ := io.ReadFull(c.Request.Body, []byte{0}); n == 1 {
-			_, _ = utils.CopyWithBuffer(io.Discard, c.Request.Body)
+func requestBodyReader(ctx context.Context, c *app.RequestContext) io.ReadCloser {
+	var r io.Reader
+	if c.Request.IsBodyStream() {
+		r = c.RequestBodyStream()
+	} else {
+		r = bytes.NewReader(c.Request.Body())
+	}
+	if limiter := common.GetUploadLimiter(ctx); limiter != nil {
+		return &stream.RateLimitReader{
+			Reader:  r,
+			Limiter: limiter,
+			Ctx:     ctx,
 		}
-		_ = c.Request.Body.Close()
+	}
+	if rc, ok := r.(io.ReadCloser); ok {
+		return rc
+	}
+	return io.NopCloser(r)
+}
+
+func FsStream(ctx context.Context, c *app.RequestContext) {
+	body := requestBodyReader(ctx, c)
+	defer func() {
+		if n, _ := io.ReadFull(body, []byte{0}); n == 1 {
+			_, _ = utils.CopyWithBuffer(io.Discard, body)
+		}
+		_ = body.Close()
 	}()
-	path := c.GetHeader("File-Path")
+	path := string(c.GetHeader("File-Path"))
 	path, err := url.PathUnescape(path)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	asTask := c.GetHeader("As-Task") == "true"
-	overwrite := c.GetHeader("Overwrite") != "false"
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	asTask := string(c.GetHeader("As-Task")) == "true"
+	overwrite := string(c.GetHeader("Overwrite")) != "false"
+	user := ctx.Value(conf.UserKey).(*model.User)
 	path, err = user.JoinPath(path)
 	if err != nil {
 		common.ErrorResp(c, err, 403)
 		return
 	}
 	if !overwrite {
-		if res, _ := fs.Get(c.Request.Context(), path, &fs.GetArgs{NoLog: true}); res != nil {
+		if res, _ := fs.Get(ctx, path, &fs.GetArgs{NoLog: true}); res != nil {
 			common.ErrorStrResp(c, "file exists", 403)
 			return
 		}
@@ -78,9 +101,9 @@ func FsStream(c *gin.Context) {
 		return
 	}
 	// 如果请求头 Content-Length 和 X-File-Size 都没有，则 size=-1，表示未知大小的流式上传
-	size := c.Request.ContentLength
+	size := int64(c.Request.Header.ContentLength())
 	if size < 0 {
-		sizeStr := c.GetHeader("X-File-Size")
+		sizeStr := string(c.GetHeader("X-File-Size"))
 		if sizeStr != "" {
 			size, err = strconv.ParseInt(sizeStr, 10, 64)
 			if err != nil {
@@ -90,22 +113,22 @@ func FsStream(c *gin.Context) {
 		}
 	}
 	h := make(map[*utils.HashType]string)
-	if md5 := c.GetHeader("X-File-Md5"); md5 != "" {
+	if md5 := string(c.GetHeader("X-File-Md5")); md5 != "" {
 		h[utils.MD5] = md5
 	}
-	if sha1 := c.GetHeader("X-File-Sha1"); sha1 != "" {
+	if sha1 := string(c.GetHeader("X-File-Sha1")); sha1 != "" {
 		h[utils.SHA1] = sha1
 	}
-	if sha256 := c.GetHeader("X-File-Sha256"); sha256 != "" {
+	if sha256 := string(c.GetHeader("X-File-Sha256")); sha256 != "" {
 		h[utils.SHA256] = sha256
 	}
-	mimetype := c.GetHeader("Content-Type")
+	mimetype := string(c.GetHeader("Content-Type"))
 	if len(mimetype) == 0 {
 		mimetype = utils.GetMimeType(name)
 	}
-	generateSeed := shouldGenerateUploadSeed(c, dir)
+	generateSeed := shouldGenerateUploadSeed(ctx, c, dir)
 	if generateSeed {
-		if err = validateUploadSeedRequest(c); err != nil {
+		if err = validateUploadSeedRequest(ctx, c); err != nil {
 			common.ErrorStrResp(c, err.Error(), 400)
 			return
 		}
@@ -117,22 +140,22 @@ func FsStream(c *gin.Context) {
 	// CAS 的分片大小由文件大小决定；大小未知时无法在流式读取过程中切对边界，
 	// 读完再补算也不可能（数据已经写走）。在落盘前拒绝，避免「主文件已写入、
 	// sidecar 阶段才失败」的不一致。
-	if generateSeed && size < 0 && seedSidecarWantsCAS(c) {
+	if generateSeed && size < 0 && seedSidecarWantsCAS(ctx, c) {
 		common.ErrorStrResp(c, "CAS sidecar generation requires a known file size: send Content-Length or X-File-Size", 400)
 		return
 	}
 	var seedHasher *torrent.HashWriter
-	var uploadReader io.Reader = c.Request.Body
+	var uploadReader io.Reader = body
 	if generateSeed {
-		sliceSize := uploadSeedSliceSize(c, size)
+		sliceSize := uploadSeedSliceSize(ctx, c, size)
 		seedHasher = torrent.NewHashWriter(sliceSize, sliceSize, 0)
-		uploadReader = io.TeeReader(c.Request.Body, seedHasher)
+		uploadReader = io.TeeReader(body, seedHasher)
 	}
 	s := &stream.FileStream{
 		Obj: &model.Object{
 			Name:     name,
 			Size:     size,
-			Modified: getLastModified(c),
+			Modified: getLastModified(ctx, c),
 			HashInfo: utils.NewHashInfoByMap(h),
 		},
 		Reader:       uploadReader,
@@ -141,16 +164,16 @@ func FsStream(c *gin.Context) {
 	}
 	var t task.TaskExtensionInfo
 	if asTask {
-		t, err = fs.PutAsTask(c.Request.Context(), dir, s)
+		t, err = fs.PutAsTask(ctx, dir, s)
 	} else {
-		err = fs.PutDirectly(c.Request.Context(), dir, s)
+		err = fs.PutDirectly(ctx, dir, s)
 	}
 	if err != nil {
 		common.ErrorResp(c, err, 500)
 		return
 	}
 	if generateSeed {
-		if err = writeUploadSeedSidecar(c, dir, name, size, seedHasher); err != nil {
+		if err = writeUploadSeedSidecar(ctx, c, dir, name, size, seedHasher); err != nil {
 			common.ErrorResp(c, err, 500)
 			return
 		}
@@ -159,34 +182,35 @@ func FsStream(c *gin.Context) {
 		common.SuccessResp(c)
 		return
 	}
-	common.SuccessResp(c, gin.H{
+	common.SuccessResp(c, hutils.H{
 		"task": getTaskInfo(t),
 	})
 }
 
-func FsForm(c *gin.Context) {
+func FsForm(ctx context.Context, c *app.RequestContext) {
+	body := requestBodyReader(ctx, c)
 	defer func() {
-		if n, _ := io.ReadFull(c.Request.Body, []byte{0}); n == 1 {
-			_, _ = utils.CopyWithBuffer(io.Discard, c.Request.Body)
+		if n, _ := io.ReadFull(body, []byte{0}); n == 1 {
+			_, _ = utils.CopyWithBuffer(io.Discard, body)
 		}
-		_ = c.Request.Body.Close()
+		_ = body.Close()
 	}()
-	path := c.GetHeader("File-Path")
+	path := string(c.GetHeader("File-Path"))
 	path, err := url.PathUnescape(path)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	asTask := c.GetHeader("As-Task") == "true"
-	overwrite := c.GetHeader("Overwrite") != "false"
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	asTask := string(c.GetHeader("As-Task")) == "true"
+	overwrite := string(c.GetHeader("Overwrite")) != "false"
+	user := ctx.Value(conf.UserKey).(*model.User)
 	path, err = user.JoinPath(path)
 	if err != nil {
 		common.ErrorResp(c, err, 403)
 		return
 	}
 	if !overwrite {
-		if res, _ := fs.Get(c.Request.Context(), path, &fs.GetArgs{NoLog: true}); res != nil {
+		if res, _ := fs.Get(ctx, path, &fs.GetArgs{NoLog: true}); res != nil {
 			common.ErrorStrResp(c, "file exists", 403)
 			return
 		}
@@ -218,22 +242,22 @@ func FsForm(c *gin.Context) {
 		return
 	}
 	h := make(map[*utils.HashType]string)
-	if md5 := c.GetHeader("X-File-Md5"); md5 != "" {
+	if md5 := string(c.GetHeader("X-File-Md5")); md5 != "" {
 		h[utils.MD5] = md5
 	}
-	if sha1 := c.GetHeader("X-File-Sha1"); sha1 != "" {
+	if sha1 := string(c.GetHeader("X-File-Sha1")); sha1 != "" {
 		h[utils.SHA1] = sha1
 	}
-	if sha256 := c.GetHeader("X-File-Sha256"); sha256 != "" {
+	if sha256 := string(c.GetHeader("X-File-Sha256")); sha256 != "" {
 		h[utils.SHA256] = sha256
 	}
 	mimetype := file.Header.Get("Content-Type")
 	if len(mimetype) == 0 {
 		mimetype = utils.GetMimeType(name)
 	}
-	generateSeed := shouldGenerateUploadSeed(c, dir)
+	generateSeed := shouldGenerateUploadSeed(ctx, c, dir)
 	if generateSeed {
-		if err = validateUploadSeedRequest(c); err != nil {
+		if err = validateUploadSeedRequest(ctx, c); err != nil {
 			common.ErrorStrResp(c, err.Error(), 400)
 			return
 		}
@@ -245,7 +269,7 @@ func FsForm(c *gin.Context) {
 	var seedHasher *torrent.HashWriter
 	var uploadReader io.Reader = f
 	if generateSeed {
-		sliceSize := uploadSeedSliceSize(c, file.Size)
+		sliceSize := uploadSeedSliceSize(ctx, c, file.Size)
 		seedHasher = torrent.NewHashWriter(sliceSize, sliceSize, 0)
 		uploadReader = io.TeeReader(f, seedHasher)
 	}
@@ -253,7 +277,7 @@ func FsForm(c *gin.Context) {
 		Obj: &model.Object{
 			Name:     name,
 			Size:     file.Size,
-			Modified: getLastModified(c),
+			Modified: getLastModified(ctx, c),
 			HashInfo: utils.NewHashInfoByMap(h),
 		},
 		Reader:       uploadReader,
@@ -265,16 +289,16 @@ func FsForm(c *gin.Context) {
 		s.Reader = struct {
 			io.Reader
 		}{f}
-		t, err = fs.PutAsTask(c.Request.Context(), dir, s)
+		t, err = fs.PutAsTask(ctx, dir, s)
 	} else {
-		err = fs.PutDirectly(c.Request.Context(), dir, s)
+		err = fs.PutDirectly(ctx, dir, s)
 	}
 	if err != nil {
 		common.ErrorResp(c, err, 500)
 		return
 	}
 	if generateSeed {
-		if err = writeUploadSeedSidecar(c, dir, name, file.Size, seedHasher); err != nil {
+		if err = writeUploadSeedSidecar(ctx, c, dir, name, file.Size, seedHasher); err != nil {
 			common.ErrorResp(c, err, 500)
 			return
 		}
@@ -283,16 +307,16 @@ func FsForm(c *gin.Context) {
 		common.SuccessResp(c)
 		return
 	}
-	common.SuccessResp(c, gin.H{
+	common.SuccessResp(c, hutils.H{
 		"task": getTaskInfo(t),
 	})
 }
 
-func shouldGenerateUploadSeed(c *gin.Context, path string) bool {
-	if strings.TrimSpace(c.GetHeader("X-Seed-Sidecars")) != "" {
+func shouldGenerateUploadSeed(ctx context.Context, c *app.RequestContext, path string) bool {
+	if strings.TrimSpace(string(c.GetHeader("X-Seed-Sidecars"))) != "" {
 		return true
 	}
-	policy := strings.ToLower(strings.TrimSpace(c.GetHeader("X-Generate-Seed")))
+	policy := strings.ToLower(strings.TrimSpace(string(c.GetHeader("X-Generate-Seed"))))
 	if policy != "" && policy != "inherit" {
 		return policy == "on" || policy == "true" || policy == "1"
 	}
@@ -305,8 +329,8 @@ func shouldGenerateUploadSeed(c *gin.Context, path string) bool {
 	return (policy == "on" || policy == "true" || policy == "1") && configuredSeedFormats() != ""
 }
 
-func seedPieceSize(c *gin.Context) int64 {
-	value := c.GetHeader("X-Seed-Piece-Size")
+func seedPieceSize(ctx context.Context, c *app.RequestContext) int64 {
+	value := string(c.GetHeader("X-Seed-Piece-Size"))
 	if value == "" {
 		return torrent.DefaultPieceSize
 	}
@@ -319,10 +343,10 @@ func seedPieceSize(c *gin.Context) int64 {
 
 // seedSidecarFormats 返回本次上传要生成的种子格式串。
 // 请求头优先（X-Seed-Sidecars / X-Seed-Format），其次全局策略。
-func seedSidecarFormats(c *gin.Context) string {
-	formatsHeader := strings.TrimSpace(c.GetHeader("X-Seed-Sidecars"))
+func seedSidecarFormats(ctx context.Context, c *app.RequestContext) string {
+	formatsHeader := strings.TrimSpace(string(c.GetHeader("X-Seed-Sidecars")))
 	if formatsHeader == "" {
-		formatsHeader = strings.TrimSpace(c.GetHeader("X-Seed-Format"))
+		formatsHeader = strings.TrimSpace(string(c.GetHeader("X-Seed-Format")))
 	}
 	if formatsHeader == "" {
 		formatsHeader = configuredSeedFormats()
@@ -331,8 +355,8 @@ func seedSidecarFormats(c *gin.Context) string {
 }
 
 // seedSidecarWantsCAS reports whether this upload asks for a .cas sidecar.
-func seedSidecarWantsCAS(c *gin.Context) bool {
-	for _, format := range strings.Split(strings.ToLower(seedSidecarFormats(c)), ",") {
+func seedSidecarWantsCAS(ctx context.Context, c *app.RequestContext) bool {
+	for _, format := range strings.Split(strings.ToLower(seedSidecarFormats(ctx, c)), ",") {
 		if strings.TrimSpace(format) == "cas" {
 			return true
 		}
@@ -343,11 +367,11 @@ func seedSidecarWantsCAS(c *gin.Context) bool {
 // uploadSeedSliceSize 返回上传时计算哈希应使用的分片大小。
 // CAS 的分片由文件大小唯一决定（CASSliceSize），请求头里的 piece size 对它无效；
 // 其它格式沿用请求头/默认值。
-func uploadSeedSliceSize(c *gin.Context, fileSize int64) int64 {
-	if seedSidecarWantsCAS(c) {
+func uploadSeedSliceSize(ctx context.Context, c *app.RequestContext, fileSize int64) int64 {
+	if seedSidecarWantsCAS(ctx, c) {
 		return torrent.CASSliceSize(fileSize)
 	}
-	return seedPieceSize(c)
+	return seedPieceSize(ctx, c)
 }
 
 func configuredSeedFormats() string {
@@ -367,11 +391,11 @@ func configuredSeedFormats() string {
 // validateUploadSeedRequest rejects invalid seed sidecar headers before the
 // main file is stored, so a bad X-Seed-* header cannot leave a partially
 // uploaded file behind.
-func validateUploadSeedRequest(c *gin.Context) error {
-	if _, err := fs.NormalizeSeedFormats(strings.Split(seedSidecarFormats(c), ",")); err != nil {
+func validateUploadSeedRequest(ctx context.Context, c *app.RequestContext) error {
+	if _, err := fs.NormalizeSeedFormats(strings.Split(seedSidecarFormats(ctx, c), ",")); err != nil {
 		return err
 	}
-	if raw := strings.TrimSpace(c.GetHeader("X-Seed-Hash-Matrix")); raw != "" {
+	if raw := strings.TrimSpace(string(c.GetHeader("X-Seed-Hash-Matrix"))); raw != "" {
 		var matrix SeedHashMatrix
 		if err := json.Unmarshal([]byte(raw), &matrix); err != nil {
 			return fmt.Errorf("invalid seed hash matrix: %w", err)
@@ -380,7 +404,7 @@ func validateUploadSeedRequest(c *gin.Context) error {
 	return nil
 }
 
-func writeUploadSeedSidecar(c *gin.Context, dir, name string, expectedSize int64, hasher *torrent.HashWriter) error {
+func writeUploadSeedSidecar(ctx context.Context, c *app.RequestContext, dir, name string, expectedSize int64, hasher *torrent.HashWriter) error {
 	if hasher == nil {
 		return nil
 	}
@@ -388,19 +412,19 @@ func writeUploadSeedSidecar(c *gin.Context, dir, name string, expectedSize int64
 	if expectedSize >= 0 && hasher.GetTotalWritten() != expectedSize {
 		return fmt.Errorf("seed sidecar requires a complete stream: read %d of %d bytes", hasher.GetTotalWritten(), expectedSize)
 	}
-	seed := torrent.NewSeed(name, "OpenList", uploadSeedSliceSize(c, expectedSize))
-	formats, err := fs.NormalizeSeedFormats(strings.Split(seedSidecarFormats(c), ","))
+	seed := torrent.NewSeed(name, "OpenList", uploadSeedSliceSize(ctx, c, expectedSize))
+	formats, err := fs.NormalizeSeedFormats(strings.Split(seedSidecarFormats(ctx, c), ","))
 	if err != nil {
 		return err
 	}
 	matrix := SeedHashMatrix{}
-	if rawMatrix := strings.TrimSpace(c.GetHeader("X-Seed-Hash-Matrix")); rawMatrix != "" {
+	if rawMatrix := strings.TrimSpace(string(c.GetHeader("X-Seed-Hash-Matrix"))); rawMatrix != "" {
 		if err = json.Unmarshal([]byte(rawMatrix), &matrix); err != nil {
 			return fmt.Errorf("invalid seed hash matrix: %w", err)
 		}
 	}
 	matrix = normalizedSeedMatrix(matrix, formats)
-	seedFile := hasher.BuildSeedFile(name, getLastModified(c).UTC().Format(time.RFC3339))
+	seedFile := hasher.BuildSeedFile(name, getLastModified(ctx, c).UTC().Format(time.RFC3339))
 	applySeedMatrix(&seedFile, matrix)
 	seed.Files = []torrent.SeedFile{seedFile}
 	seen := make(map[string]struct{}, 3)
@@ -418,11 +442,11 @@ func writeUploadSeedSidecar(c *gin.Context, dir, name string, expectedSize int64
 			return fmt.Errorf("generate %s seed sidecar: %w", format, err)
 		}
 		sidecar := &stream.FileStream{
-			Ctx:    c.Request.Context(),
+			Ctx:    ctx,
 			Obj:    &model.Object{Name: name + "." + format, Size: int64(len(data)), Modified: time.Now()},
 			Reader: bytes.NewReader(data), Mimetype: "application/octet-stream",
 		}
-		if err = fs.PutDirectly(c.Request.Context(), dir, sidecar, true); err != nil {
+		if err = fs.PutDirectly(ctx, dir, sidecar, true); err != nil {
 			return fmt.Errorf("upload %s seed sidecar: %w", format, err)
 		}
 	}

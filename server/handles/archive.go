@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"fmt"
 	"io"
 	stdpath "path"
@@ -19,7 +20,8 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/task"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -72,26 +74,26 @@ func toContentResp(objs []model.ObjTree) []ArchiveContentResp {
 	return ret
 }
 
-func FsArchiveMetaSplit(c *gin.Context) {
+func FsArchiveMetaSplit(ctx context.Context, c *app.RequestContext) {
 	var req ArchiveMetaReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
 	if strings.HasPrefix(req.Path, "/@s") {
 		req.Path = strings.TrimPrefix(req.Path, "/@s")
-		SharingArchiveMeta(c, &req)
+		SharingArchiveMeta(ctx, c, &req)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if user.IsGuest() && user.Disabled {
 		common.ErrorStrResp(c, "Guest user is disabled, login please", 401)
 		return
 	}
-	FsArchiveMeta(c, &req, user)
+	FsArchiveMeta(ctx, c, &req, user)
 }
 
-func FsArchiveMeta(c *gin.Context, req *ArchiveMetaReq, user *model.User) {
+func FsArchiveMeta(ctx context.Context, c *app.RequestContext, req *ArchiveMetaReq, user *model.User) {
 	if !user.CanReadArchives() {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
@@ -106,19 +108,19 @@ func FsArchiveMeta(c *gin.Context, req *ArchiveMetaReq, user *model.User) {
 		common.ErrorResp(c, err, 500, true)
 		return
 	}
-	common.GinAppendValues(c, conf.MetaKey, meta)
+	ctx = common.ContentWithValues(ctx, conf.MetaKey, meta)
 	if !common.CanAccess(user, meta, reqPath, req.Password) {
 		common.ErrorStrResp(c, "password is incorrect or you have no permission", 403)
 		return
 	}
 	archiveArgs := model.ArchiveArgs{
 		LinkArgs: model.LinkArgs{
-			Header: c.Request.Header,
+			Header: common.CompatHeader(c),
 			Type:   c.Query("type"),
 		},
 		Password: req.ArchivePass,
 	}
-	ret, err := fs.ArchiveMeta(c.Request.Context(), reqPath, model.ArchiveMetaArgs{
+	ret, err := fs.ArchiveMeta(ctx, reqPath, model.ArchiveMetaArgs{
 		ArchiveArgs: archiveArgs,
 		Refresh:     req.Refresh,
 	})
@@ -143,7 +145,7 @@ func FsArchiveMeta(c *gin.Context, req *ArchiveMetaReq, user *model.User) {
 		IsEncrypted: ret.IsEncrypted(),
 		Content:     toContentResp(ret.GetTree()),
 		Sort:        ret.Sort,
-		RawURL:      fmt.Sprintf("%s%s%s", common.GetApiUrl(c), api, utils.EncodePath(reqPath, true)),
+		RawURL:      fmt.Sprintf("%s%s%s", common.GetApiUrl(ctx), api, utils.EncodePath(reqPath, true)),
 		Sign:        s,
 	})
 }
@@ -154,27 +156,27 @@ type ArchiveListReq struct {
 	InnerPath string `json:"inner_path" form:"inner_path"`
 }
 
-func FsArchiveListSplit(c *gin.Context) {
+func FsArchiveListSplit(ctx context.Context, c *app.RequestContext) {
 	var req ArchiveListReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
 	req.Validate()
 	if strings.HasPrefix(req.Path, "/@s") {
 		req.Path = strings.TrimPrefix(req.Path, "/@s")
-		SharingArchiveList(c, &req)
+		SharingArchiveList(ctx, c, &req)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if user.IsGuest() && user.Disabled {
 		common.ErrorStrResp(c, "Guest user is disabled, login please", 401)
 		return
 	}
-	FsArchiveList(c, &req, user)
+	FsArchiveList(ctx, c, &req, user)
 }
 
-func FsArchiveList(c *gin.Context, req *ArchiveListReq, user *model.User) {
+func FsArchiveList(ctx context.Context, c *app.RequestContext, req *ArchiveListReq, user *model.User) {
 	if !user.CanReadArchives() {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
@@ -189,16 +191,16 @@ func FsArchiveList(c *gin.Context, req *ArchiveListReq, user *model.User) {
 		common.ErrorResp(c, err, 500, true)
 		return
 	}
-	common.GinAppendValues(c, conf.MetaKey, meta)
+	ctx = common.ContentWithValues(ctx, conf.MetaKey, meta)
 	if !common.CanAccess(user, meta, reqPath, req.Password) {
 		common.ErrorStrResp(c, "password is incorrect or you have no permission", 403)
 		return
 	}
-	objs, err := fs.ArchiveList(c.Request.Context(), reqPath, model.ArchiveListArgs{
+	objs, err := fs.ArchiveList(ctx, reqPath, model.ArchiveListArgs{
 		ArchiveInnerArgs: model.ArchiveInnerArgs{
 			ArchiveArgs: model.ArchiveArgs{
 				LinkArgs: model.LinkArgs{
-					Header: c.Request.Header,
+					Header: common.CompatHeader(c),
 					Type:   c.Query("type"),
 				},
 				Password: req.ArchivePass,
@@ -236,13 +238,13 @@ type ArchiveDecompressReq struct {
 	Overwrite     bool     `json:"overwrite" form:"overwrite"`
 }
 
-func FsArchiveDecompress(c *gin.Context) {
+func FsArchiveDecompress(ctx context.Context, c *app.RequestContext) {
 	var req ArchiveDecompressReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if !user.CanDecompress() {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
@@ -272,11 +274,11 @@ func FsArchiveDecompress(c *gin.Context) {
 	}
 	tasks := make([]task.TaskExtensionInfo, 0, len(srcPaths))
 	for _, srcPath := range srcPaths {
-		t, e := fs.ArchiveDecompress(c.Request.Context(), srcPath, dstDir, model.ArchiveDecompressArgs{
+		t, e := fs.ArchiveDecompress(ctx, srcPath, dstDir, model.ArchiveDecompressArgs{
 			ArchiveInnerArgs: model.ArchiveInnerArgs{
 				ArchiveArgs: model.ArchiveArgs{
 					LinkArgs: model.LinkArgs{
-						Header: c.Request.Header,
+						Header: common.CompatHeader(c),
 						Type:   c.Query("type"),
 					},
 					Password: req.ArchivePass,
@@ -299,13 +301,13 @@ func FsArchiveDecompress(c *gin.Context) {
 			tasks = append(tasks, t)
 		}
 	}
-	common.SuccessResp(c, gin.H{
+	common.SuccessResp(c, hutils.H{
 		"task": getTaskInfos(tasks),
 	})
 }
 
-func ArchiveDown(c *gin.Context) {
-	archiveRawPath := c.Request.Context().Value(conf.PathKey).(string)
+func ArchiveDown(ctx context.Context, c *app.RequestContext) {
+	archiveRawPath := ctx.Value(conf.PathKey).(string)
 	innerPath := utils.FixAndCleanPath(c.Query("inner"))
 	password := c.Query("pass")
 	filename := stdpath.Base(innerPath)
@@ -315,14 +317,14 @@ func ArchiveDown(c *gin.Context) {
 		return
 	}
 	if common.ShouldProxy(storage, filename) {
-		ArchiveProxy(c)
+		ArchiveProxy(ctx, c)
 		return
 	} else {
-		link, _, err := fs.ArchiveDriverExtract(c.Request.Context(), archiveRawPath, model.ArchiveInnerArgs{
+		link, _, err := fs.ArchiveDriverExtract(ctx, archiveRawPath, model.ArchiveInnerArgs{
 			ArchiveArgs: model.ArchiveArgs{
 				LinkArgs: model.LinkArgs{
 					IP:       c.ClientIP(),
-					Header:   c.Request.Header,
+					Header:   common.CompatHeader(c),
 					Type:     c.Query("type"),
 					Redirect: true,
 				},
@@ -338,8 +340,8 @@ func ArchiveDown(c *gin.Context) {
 	}
 }
 
-func ArchiveProxy(c *gin.Context) {
-	archiveRawPath := c.Request.Context().Value(conf.PathKey).(string)
+func ArchiveProxy(ctx context.Context, c *app.RequestContext) {
+	archiveRawPath := ctx.Value(conf.PathKey).(string)
 	innerPath := utils.FixAndCleanPath(c.Query("inner"))
 	password := c.Query("pass")
 	filename := stdpath.Base(innerPath)
@@ -350,10 +352,10 @@ func ArchiveProxy(c *gin.Context) {
 	}
 	if canProxy(storage, filename) {
 		// TODO: Support external download proxy URL
-		link, file, err := fs.ArchiveDriverExtract(c.Request.Context(), archiveRawPath, model.ArchiveInnerArgs{
+		link, file, err := fs.ArchiveDriverExtract(ctx, archiveRawPath, model.ArchiveInnerArgs{
 			ArchiveArgs: model.ArchiveArgs{
 				LinkArgs: model.LinkArgs{
-					Header: c.Request.Header,
+					Header: common.CompatHeader(c),
 					Type:   c.Query("type"),
 				},
 				Password: password,
@@ -364,39 +366,43 @@ func ArchiveProxy(c *gin.Context) {
 			common.ErrorPage(c, err, 500)
 			return
 		}
-		proxy(c, link, file, storage.GetStorage().ProxyRange)
+		proxy(ctx, c, link, file, storage.GetStorage().ProxyRange)
 	} else {
 		common.ErrorPage(c, errors.New("proxy not allowed"), 403)
 		return
 	}
 }
 
-func proxyInternalExtract(c *gin.Context, rc io.ReadCloser, size int64, fileName string) {
+func proxyInternalExtract(ctx context.Context, c *app.RequestContext, rc io.ReadCloser, size int64, fileName string) {
 	defer func() {
 		if err := rc.Close(); err != nil {
 			log.Errorf("failed to close file streamer, %v", err)
 		}
 	}()
-	headers := map[string]string{
-		"Referrer-Policy": "no-referrer",
-		"Cache-Control":   "max-age=0, no-cache, no-store, must-revalidate",
-	}
-	headers["Content-Disposition"] = utils.GenerateContentDisposition(fileName)
-	contentType := c.Request.Header.Get("Content-Type")
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Header("Cache-Control", "max-age=0, no-cache, no-store, must-revalidate")
+	c.Header("Content-Disposition", utils.GenerateContentDisposition(fileName))
+	contentType := string(c.GetHeader("Content-Type"))
 	if contentType == "" {
 		contentType = utils.GetMimeType(fileName)
 	}
-	c.DataFromReader(200, size, contentType, rc, headers)
+	c.Response.Header.SetContentType(contentType)
+	c.Status(200)
+	if size >= 0 {
+		c.SetBodyStream(rc, int(size))
+	} else {
+		c.SetBodyStream(rc, -1)
+	}
 }
 
-func ArchiveInternalExtract(c *gin.Context) {
-	archiveRawPath := c.Request.Context().Value(conf.PathKey).(string)
+func ArchiveInternalExtract(ctx context.Context, c *app.RequestContext) {
+	archiveRawPath := ctx.Value(conf.PathKey).(string)
 	innerPath := utils.FixAndCleanPath(c.Query("inner"))
 	password := c.Query("pass")
-	rc, size, err := fs.ArchiveInternalExtract(c.Request.Context(), archiveRawPath, model.ArchiveInnerArgs{
+	rc, size, err := fs.ArchiveInternalExtract(ctx, archiveRawPath, model.ArchiveInnerArgs{
 		ArchiveArgs: model.ArchiveArgs{
 			LinkArgs: model.LinkArgs{
-				Header: c.Request.Header,
+				Header: common.CompatHeader(c),
 				Type:   c.Query("type"),
 			},
 			Password: password,
@@ -408,10 +414,10 @@ func ArchiveInternalExtract(c *gin.Context) {
 		return
 	}
 	fileName := stdpath.Base(innerPath)
-	proxyInternalExtract(c, rc, size, fileName)
+	proxyInternalExtract(ctx, c, rc, size, fileName)
 }
 
-func ArchiveExtensions(c *gin.Context) {
+func ArchiveExtensions(ctx context.Context, c *app.RequestContext) {
 	var ext []string
 	for key := range tool.Tools {
 		ext = append(ext, key)

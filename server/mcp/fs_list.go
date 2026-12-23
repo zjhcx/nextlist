@@ -15,7 +15,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/OpenListTeam/OpenList/v4/server/handles"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
 type fsListArgs struct {
@@ -26,13 +26,13 @@ type fsListArgs struct {
 	PerPage  int    `json:"per_page"`
 }
 
-func (s *Server) callFSList(c *gin.Context, raw json.RawMessage) (any, *rpcError) {
+func (s *Server) callFSList(ctx context.Context, c *app.RequestContext, raw json.RawMessage) (any, *rpcError) {
 	args, mcpErr := parseFSListArgs(raw)
 	if mcpErr != nil {
 		return nil, mcpErr
 	}
 
-	user, ok := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user, ok := ctx.Value(conf.UserKey).(*model.User)
 	if !ok || user == nil {
 		return nil, &rpcError{Code: -32603, Message: "missing user context"}
 	}
@@ -60,7 +60,7 @@ func (s *Server) callFSList(c *gin.Context, raw json.RawMessage) (any, *rpcError
 		return nil, &rpcError{Code: -32003, Message: "refresh without permission"}
 	}
 
-	ctx := context.WithValue(c.Request.Context(), conf.MetaKey, meta)
+	ctx = context.WithValue(ctx, conf.MetaKey, meta)
 	objs, err := fs.List(ctx, reqPath, &fs.ListArgs{
 		Refresh:            args.Refresh,
 		WithStorageDetails: !user.IsGuest() && !setting.GetBool(conf.HideStorageDetails),

@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"fmt"
 	"html"
 	"net/url"
@@ -10,18 +11,18 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
-func Favicon(c *gin.Context) {
-	c.Redirect(302, setting.GetStr(conf.Favicon))
+func Favicon(ctx context.Context, c *app.RequestContext) {
+	c.Redirect(302, []byte(setting.GetStr(conf.Favicon)))
 }
 
-func Robots(c *gin.Context) {
-	c.String(200, setting.GetStr(conf.RobotsTxt))
+func Robots(ctx context.Context, c *app.RequestContext) {
+	c.String(200, "%s", setting.GetStr(conf.RobotsTxt))
 }
 
-func Plist(c *gin.Context) {
+func Plist(ctx context.Context, c *app.RequestContext) {
 	linkNameB64 := strings.TrimSuffix(c.Param("link_name"), ".plist")
 	linkName, err := utils.SafeAtob(linkNameB64)
 	if err != nil {
@@ -92,7 +93,5 @@ func Plist(c *gin.Context) {
         </array>
     </dict>
 </plist>`, Url, identifier, name)
-	c.Header("Content-Type", "application/xml;charset=utf-8")
-	c.Status(200)
-	_, _ = c.Writer.WriteString(plist)
+	c.Data(200, "application/xml;charset=utf-8", []byte(plist))
 }

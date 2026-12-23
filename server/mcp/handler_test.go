@@ -1,9 +1,10 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -11,20 +12,23 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/common/config"
+	"github.com/cloudwego/hertz/pkg/common/ut"
+	"github.com/cloudwego/hertz/pkg/protocol"
+	"github.com/cloudwego/hertz/pkg/route"
 )
 
 func TestInitializeCreatesSession(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	srv := newTestServer(nil)
 
-	r := gin.New()
-	r.POST("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		srv.handlePost(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		srv.handlePost(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
+	req := newMCPTestRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
 		"jsonrpc":"2.0",
 		"id":1,
 		"method":"initialize",
@@ -37,18 +41,17 @@ func TestInitializeCreatesSession(t *testing.T) {
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Origin", "http://example.com")
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusOK)
+	if w.StatusCode() != http.StatusOK {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusOK)
 	}
-	if got := w.Header().Get(SessionHeader); got == "" {
+	if got := string(w.Header.Peek(SessionHeader)); got == "" {
 		t.Fatal("expected session header to be set")
 	}
 
 	var resp response
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+	if err := json.Unmarshal(w.Body(), &resp); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 	if resp.Error != nil {
@@ -64,16 +67,15 @@ func TestInitializeCreatesSession(t *testing.T) {
 }
 
 func TestInitializeNegotiatesSupportedOlderProtocolVersion(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	srv := newTestServer(nil)
 
-	r := gin.New()
-	r.POST("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		srv.handlePost(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		srv.handlePost(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
+	req := newMCPTestRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
 		"jsonrpc":"2.0",
 		"id":1,
 		"method":"initialize",
@@ -86,11 +88,10 @@ func TestInitializeNegotiatesSupportedOlderProtocolVersion(t *testing.T) {
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Origin", "http://example.com")
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusOK)
+	if w.StatusCode() != http.StatusOK {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusOK)
 	}
 	resp := decodeResponse(t, w)
 	if resp.Error != nil {
@@ -106,18 +107,17 @@ func TestInitializeNegotiatesSupportedOlderProtocolVersion(t *testing.T) {
 }
 
 func TestInitializeReusesExistingSession(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	srv := newTestServer(nil)
 	currentSession := srv.createSession(1)
 	currentSession.initialized = true
 
-	r := gin.New()
-	r.POST("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		srv.handlePost(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		srv.handlePost(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
+	req := newMCPTestRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
 		"jsonrpc":"2.0",
 		"id":1,
 		"method":"initialize",
@@ -131,13 +131,12 @@ func TestInitializeReusesExistingSession(t *testing.T) {
 	req.Header.Set("Origin", "http://example.com")
 	req.Header.Set(SessionHeader, currentSession.id)
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusOK)
+	if w.StatusCode() != http.StatusOK {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusOK)
 	}
-	if got := w.Header().Get(SessionHeader); got != currentSession.id {
+	if got := string(w.Header.Peek(SessionHeader)); got != currentSession.id {
 		t.Fatalf("unexpected session header: got %q want %q", got, currentSession.id)
 	}
 	if len(srv.sessions) != 1 {
@@ -156,16 +155,15 @@ func TestInitializeReusesExistingSession(t *testing.T) {
 }
 
 func TestInitializeNegotiatesUnsupportedProtocolVersion(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	srv := newTestServer(nil)
 
-	r := gin.New()
-	r.POST("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		srv.handlePost(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		srv.handlePost(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
+	req := newMCPTestRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
 		"jsonrpc":"2.0",
 		"id":1,
 		"method":"initialize",
@@ -178,11 +176,10 @@ func TestInitializeNegotiatesUnsupportedProtocolVersion(t *testing.T) {
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Origin", "http://example.com")
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusOK)
+	if w.StatusCode() != http.StatusOK {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusOK)
 	}
 	resp := decodeResponse(t, w)
 	if resp.Error != nil {
@@ -244,16 +241,15 @@ func TestCreateSessionPrunesGlobalSessionLimit(t *testing.T) {
 }
 
 func TestPostAcceptsJSONOnly(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	srv := newTestServer(nil)
 
-	r := gin.New()
-	r.POST("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		srv.handlePost(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		srv.handlePost(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
+	req := newMCPTestRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
 		"jsonrpc":"2.0",
 		"id":1,
 		"method":"initialize"
@@ -261,11 +257,10 @@ func TestPostAcceptsJSONOnly(t *testing.T) {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Origin", "http://example.com")
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusOK)
+	if w.StatusCode() != http.StatusOK {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusOK)
 	}
 	resp := decodeResponse(t, w)
 	if resp.Error != nil {
@@ -274,16 +269,15 @@ func TestPostAcceptsJSONOnly(t *testing.T) {
 }
 
 func TestPostAcceptsWildcardAccept(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	srv := newTestServer(nil)
 
-	r := gin.New()
-	r.POST("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		srv.handlePost(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		srv.handlePost(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
+	req := newMCPTestRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
 		"jsonrpc":"2.0",
 		"id":1,
 		"method":"initialize"
@@ -291,11 +285,10 @@ func TestPostAcceptsWildcardAccept(t *testing.T) {
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("Origin", "http://example.com")
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusOK)
+	if w.StatusCode() != http.StatusOK {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusOK)
 	}
 	resp := decodeResponse(t, w)
 	if resp.Error != nil {
@@ -304,16 +297,15 @@ func TestPostAcceptsWildcardAccept(t *testing.T) {
 }
 
 func TestPostInvalidAcceptReturnsJSONRPCError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	srv := newTestServer(nil)
 
-	r := gin.New()
-	r.POST("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		srv.handlePost(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		srv.handlePost(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
+	req := newMCPTestRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
 		"jsonrpc":"2.0",
 		"id":1,
 		"method":"initialize"
@@ -321,11 +313,10 @@ func TestPostInvalidAcceptReturnsJSONRPCError(t *testing.T) {
 	req.Header.Set("Accept", "image/png")
 	req.Header.Set("Origin", "http://example.com")
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusNotAcceptable {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusNotAcceptable)
+	if w.StatusCode() != http.StatusNotAcceptable {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusNotAcceptable)
 	}
 	resp := decodeResponse(t, w)
 	if resp.Error == nil || resp.Error.Code != -32000 {
@@ -334,18 +325,17 @@ func TestPostInvalidAcceptReturnsJSONRPCError(t *testing.T) {
 }
 
 func TestPostUsesNegotiatedProtocolVersionWhenHeaderMissing(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	srv := newTestServer(map[string]*session{
 		"s1": {id: "s1", userID: 1, protocolVersion: "2025-06-18", initialized: true},
 	})
 
-	r := gin.New()
-	r.POST("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		srv.handlePost(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		srv.handlePost(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
+	req := newMCPTestRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
 		"jsonrpc":"2.0",
 		"id":1,
 		"method":"tools/list"
@@ -354,11 +344,10 @@ func TestPostUsesNegotiatedProtocolVersionWhenHeaderMissing(t *testing.T) {
 	req.Header.Set("Origin", "http://example.com")
 	req.Header.Set(SessionHeader, "s1")
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusOK)
+	if w.StatusCode() != http.StatusOK {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusOK)
 	}
 	resp := decodeResponse(t, w)
 	if resp.Error != nil {
@@ -367,18 +356,17 @@ func TestPostUsesNegotiatedProtocolVersionWhenHeaderMissing(t *testing.T) {
 }
 
 func TestPostRejectsUnsupportedProtocolVersion(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	srv := newTestServer(map[string]*session{
 		"s1": {id: "s1", userID: 1, initialized: true},
 	})
 
-	r := gin.New()
-	r.POST("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		srv.handlePost(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		srv.handlePost(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
+	req := newMCPTestRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
 		"jsonrpc":"2.0",
 		"id":1,
 		"method":"tools/list"
@@ -388,11 +376,10 @@ func TestPostRejectsUnsupportedProtocolVersion(t *testing.T) {
 	req.Header.Set(ProtocolVersionHeader, "2025-03-26")
 	req.Header.Set(SessionHeader, "s1")
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusBadRequest)
+	if w.StatusCode() != http.StatusBadRequest {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusBadRequest)
 	}
 	resp := decodeResponse(t, w)
 	if resp.Error == nil || resp.Error.Code != -32000 {
@@ -401,18 +388,17 @@ func TestPostRejectsUnsupportedProtocolVersion(t *testing.T) {
 }
 
 func TestPostRejectsProtocolVersionMismatch(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	srv := newTestServer(map[string]*session{
 		"s1": {id: "s1", userID: 1, protocolVersion: "2025-06-18", initialized: true},
 	})
 
-	r := gin.New()
-	r.POST("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		srv.handlePost(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		srv.handlePost(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
+	req := newMCPTestRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
 		"jsonrpc":"2.0",
 		"id":1,
 		"method":"tools/list"
@@ -422,11 +408,10 @@ func TestPostRejectsProtocolVersionMismatch(t *testing.T) {
 	req.Header.Set(ProtocolVersionHeader, ProtocolVersion)
 	req.Header.Set(SessionHeader, "s1")
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusBadRequest)
+	if w.StatusCode() != http.StatusBadRequest {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusBadRequest)
 	}
 	resp := decodeResponse(t, w)
 	if resp.Error == nil || resp.Error.Code != -32000 {
@@ -435,16 +420,15 @@ func TestPostRejectsProtocolVersionMismatch(t *testing.T) {
 }
 
 func TestPostRejectsMissingSession(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	srv := newTestServer(nil)
 
-	r := gin.New()
-	r.POST("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		srv.handlePost(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		srv.handlePost(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
+	req := newMCPTestRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
 		"jsonrpc":"2.0",
 		"id":1,
 		"method":"tools/list"
@@ -453,11 +437,10 @@ func TestPostRejectsMissingSession(t *testing.T) {
 	req.Header.Set("Origin", "http://example.com")
 	req.Header.Set(ProtocolVersionHeader, ProtocolVersion)
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusBadRequest)
+	if w.StatusCode() != http.StatusBadRequest {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusBadRequest)
 	}
 	resp := decodeResponse(t, w)
 	if resp.Error == nil || resp.Error.Code != -32000 {
@@ -466,16 +449,15 @@ func TestPostRejectsMissingSession(t *testing.T) {
 }
 
 func TestPostRejectsUnknownSessionWithNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	srv := newTestServer(nil)
 
-	r := gin.New()
-	r.POST("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		srv.handlePost(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.POST("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		srv.handlePost(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
+	req := newMCPTestRequest(http.MethodPost, "http://example.com/mcp", strings.NewReader(`{
 		"jsonrpc":"2.0",
 		"id":1,
 		"method":"tools/list"
@@ -485,11 +467,10 @@ func TestPostRejectsUnknownSessionWithNotFound(t *testing.T) {
 	req.Header.Set(ProtocolVersionHeader, ProtocolVersion)
 	req.Header.Set(SessionHeader, "unknown")
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusNotFound)
+	if w.StatusCode() != http.StatusNotFound {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusNotFound)
 	}
 	resp := decodeResponse(t, w)
 	if resp.Error == nil || resp.Error.Code != -32001 {
@@ -498,25 +479,23 @@ func TestPostRejectsUnknownSessionWithNotFound(t *testing.T) {
 }
 
 func TestDeleteRemovesSession(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	srv := newTestServer(nil)
 
 	currentSession := srv.createSession(1)
-	r := gin.New()
-	r.DELETE("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		srv.handleDelete(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.DELETE("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		srv.handleDelete(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodDelete, "http://example.com/mcp", nil)
+	req := newMCPTestRequest(http.MethodDelete, "http://example.com/mcp", nil)
 	req.Header.Set("Origin", "http://example.com")
 	req.Header.Set(SessionHeader, currentSession.id)
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusNoContent)
+	if w.StatusCode() != http.StatusNoContent {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusNoContent)
 	}
 	if _, ok := srv.getSession(currentSession.id); ok {
 		t.Fatal("expected session to be deleted")
@@ -524,24 +503,22 @@ func TestDeleteRemovesSession(t *testing.T) {
 }
 
 func TestGetReturnsMethodNotAllowed(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 
-	r := gin.New()
-	r.GET("/mcp", func(c *gin.Context) {
-		common.GinAppendValues(c, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
-		defaultServer.handleGet(c)
+	r := route.NewEngine(config.NewOptions(nil))
+	r.GET("/mcp", func(ctx context.Context, c *app.RequestContext) {
+		ctx = common.ContentWithValues(ctx, conf.UserKey, &model.User{ID: 1, Role: model.ADMIN})
+		defaultServer.handleGet(ctx, c)
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/mcp", nil)
+	req := newMCPTestRequest(http.MethodGet, "http://example.com/mcp", nil)
 	req.Header.Set("Origin", "http://example.com")
 
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
+	w := performMCPTestRequest(r, req)
 
-	if w.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("unexpected status: got %d want %d", w.Code, http.StatusMethodNotAllowed)
+	if w.StatusCode() != http.StatusMethodNotAllowed {
+		t.Fatalf("unexpected status: got %d want %d", w.StatusCode(), http.StatusMethodNotAllowed)
 	}
-	if allow := w.Header().Get("Allow"); allow != "POST, DELETE" {
+	if allow := string(w.Header.Peek("Allow")); allow != "POST, DELETE" {
 		t.Fatalf("unexpected Allow header: got %q want %q", allow, "POST, DELETE")
 	}
 }
@@ -570,4 +547,24 @@ func countSessionsForUser(srv *Server, userID uint) int {
 		}
 	}
 	return count
+}
+
+func newMCPTestRequest(method, target string, body io.Reader) *http.Request {
+	req, _ := http.NewRequest(method, target, body)
+	return req
+}
+
+func performMCPTestRequest(r *route.Engine, req *http.Request) *protocol.Response {
+	var body *ut.Body
+	if req.Body != nil {
+		b, _ := io.ReadAll(req.Body)
+		body = &ut.Body{Body: strings.NewReader(string(b)), Len: len(b)}
+	}
+	var headers []ut.Header
+	for k, vals := range req.Header {
+		for _, v := range vals {
+			headers = append(headers, ut.Header{Key: k, Value: v})
+		}
+	}
+	return ut.PerformRequest(r, req.Method, req.URL.String(), body, headers...).Result()
 }

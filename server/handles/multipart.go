@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/url"
@@ -16,7 +17,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
 const multipartMinChunkSize = int64(1) << 20 // 1MB
@@ -45,24 +46,24 @@ type MultipartInitResp struct {
 
 // MultipartInit creates (or resumes) a multipart upload session and starts its
 // upload pipeline. Headers mirror FsStream (fsup.go).
-func MultipartInit(c *gin.Context) {
+func MultipartInit(ctx context.Context, c *app.RequestContext) {
 	if !setting.GetBool(conf.MultipartEnabled) {
 		common.ErrorStrResp(c, "multipart upload is disabled", 403)
 		return
 	}
-	path := c.GetHeader("File-Path")
+	path := string(c.GetHeader("File-Path"))
 	path, err := url.PathUnescape(path)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	path, err = user.JoinPath(path)
 	if err != nil {
 		common.ErrorResp(c, err, 403)
 		return
 	}
-	size, err := strconv.ParseInt(c.GetHeader("X-File-Size"), 10, 64)
+	size, err := strconv.ParseInt(string(c.GetHeader("X-File-Size")), 10, 64)
 	if err != nil {
 		common.ErrorStrResp(c, "multipart upload requires a valid X-File-Size header", 400)
 		return
@@ -72,16 +73,16 @@ func MultipartInit(c *gin.Context) {
 		return
 	}
 	var requestedChunkSize int64
-	if v := c.GetHeader("X-Chunk-Size"); v != "" {
+	if v := string(c.GetHeader("X-Chunk-Size")); v != "" {
 		requestedChunkSize, err = strconv.ParseInt(v, 10, 64)
 		if err != nil {
 			common.ErrorResp(c, err, 400)
 			return
 		}
 	}
-	overwrite := c.GetHeader("Overwrite") != "false"
+	overwrite := string(c.GetHeader("Overwrite")) != "false"
 	if !overwrite {
-		if res, _ := fs.Get(c.Request.Context(), path, &fs.GetArgs{NoLog: true}); res != nil {
+		if res, _ := fs.Get(ctx, path, &fs.GetArgs{NoLog: true}); res != nil {
 			common.ErrorStrResp(c, "file exists", 403)
 			return
 		}
@@ -102,16 +103,16 @@ func MultipartInit(c *gin.Context) {
 		return
 	}
 	h := make(map[*utils.HashType]string)
-	if md5 := c.GetHeader("X-File-Md5"); md5 != "" {
+	if md5 := string(c.GetHeader("X-File-Md5")); md5 != "" {
 		h[utils.MD5] = md5
 	}
-	if sha1 := c.GetHeader("X-File-Sha1"); sha1 != "" {
+	if sha1 := string(c.GetHeader("X-File-Sha1")); sha1 != "" {
 		h[utils.SHA1] = sha1
 	}
-	if sha256 := c.GetHeader("X-File-Sha256"); sha256 != "" {
+	if sha256 := string(c.GetHeader("X-File-Sha256")); sha256 != "" {
 		h[utils.SHA256] = sha256
 	}
-	mimetype := c.GetHeader("Content-Type")
+	mimetype := string(c.GetHeader("Content-Type"))
 	if len(mimetype) == 0 {
 		mimetype = utils.GetMimeType(name)
 	}
@@ -121,7 +122,7 @@ func MultipartInit(c *gin.Context) {
 		Size:      size,
 		ChunkSize: multipartChunkSize(requestedChunkSize),
 		Mimetype:  mimetype,
-		Modified:  getLastModified(c),
+		Modified:  getLastModified(ctx, c),
 		Hashes:    h,
 	})
 	if err != nil {
@@ -135,15 +136,17 @@ func MultipartInit(c *gin.Context) {
 // concurrently and out of order within the receiving window.
 // code 429 = window full (flow control, retry after a short delay),
 // code 409 = the same chunk is already in flight on another connection.
-func MultipartChunk(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
-	id := c.GetHeader("X-Upload-Id")
-	idx, err := strconv.Atoi(c.GetHeader("X-Chunk-Index"))
+func MultipartChunk(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
+	id := string(c.GetHeader("X-Upload-Id"))
+	idx, err := strconv.Atoi(string(c.GetHeader("X-Chunk-Index")))
 	if err != nil {
 		common.ErrorStrResp(c, "invalid X-Chunk-Index header", 400)
 		return
 	}
-	snap, err := multipart.DefaultManager.Chunk(user, id, idx, c.Request.Body)
+	body := requestBodyReader(ctx, c)
+	defer body.Close()
+	snap, err := multipart.DefaultManager.Chunk(user, id, idx, body)
 	// Answer only after the request body is consumed — on EVERY path. Flow
 	// control (429), absorbed chunks and validation errors would otherwise
 	// respond while the browser is still streaming the body, which it reports
@@ -154,7 +157,7 @@ func MultipartChunk(c *gin.Context) {
 	if snap.ChunkSize > 0 {
 		limit = snap.ChunkSize + 64*1024
 	}
-	_, _ = utils.CopyWithBuffer(io.Discard, io.LimitReader(c.Request.Body, limit))
+	_, _ = utils.CopyWithBuffer(io.Discard, io.LimitReader(body, limit))
 	if err != nil {
 		common.ErrorWithDataResp(c, err, multipartErrCode(err), snap)
 		return
@@ -164,10 +167,10 @@ func MultipartChunk(c *gin.Context) {
 
 // MultipartComplete waits for the pipeline outcome and reports it, mirroring
 // how /fs/put only responds once the driver upload finished.
-func MultipartComplete(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
-	id := c.GetHeader("X-Upload-Id")
-	snap, err := multipart.DefaultManager.Complete(c.Request.Context(), user, id)
+func MultipartComplete(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
+	id := string(c.GetHeader("X-Upload-Id"))
+	snap, err := multipart.DefaultManager.Complete(ctx, user, id)
 	if err != nil {
 		common.ErrorWithDataResp(c, err, multipartErrCode(err), snap)
 		return
@@ -177,8 +180,8 @@ func MultipartComplete(c *gin.Context) {
 
 // MultipartStatus looks a session up by upload_id, or by path+size so an
 // interrupted client can discover a resumable session.
-func MultipartStatus(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+func MultipartStatus(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if id := c.Query("upload_id"); id != "" {
 		snap, err := multipart.DefaultManager.Status(user, id)
 		if err != nil {
@@ -207,9 +210,9 @@ func MultipartStatus(c *gin.Context) {
 }
 
 // MultipartAbort cancels the pipeline and discards the session.
-func MultipartAbort(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
-	if err := multipart.DefaultManager.Abort(user, c.GetHeader("X-Upload-Id")); err != nil {
+func MultipartAbort(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
+	if err := multipart.DefaultManager.Abort(user, string(c.GetHeader("X-Upload-Id"))); err != nil {
 		common.ErrorResp(c, err, multipartErrCode(err))
 		return
 	}

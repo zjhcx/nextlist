@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -8,14 +9,14 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
+	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/dlclark/regexp2"
-	"github.com/gin-gonic/gin"
 	log "github.com/sirupsen/logrus"
 )
 
-func ListMetas(c *gin.Context) {
+func ListMetas(ctx context.Context, c *app.RequestContext) {
 	var req model.PageReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -32,9 +33,9 @@ func ListMetas(c *gin.Context) {
 	})
 }
 
-func CreateMeta(c *gin.Context) {
+func CreateMeta(ctx context.Context, c *app.RequestContext) {
 	var req model.Meta
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -50,9 +51,9 @@ func CreateMeta(c *gin.Context) {
 	}
 }
 
-func UpdateMeta(c *gin.Context) {
+func UpdateMeta(ctx context.Context, c *app.RequestContext) {
 	var req model.Meta
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -79,7 +80,7 @@ func validHide(hide string) (string, error) {
 	return "", nil
 }
 
-func DeleteMeta(c *gin.Context) {
+func DeleteMeta(ctx context.Context, c *app.RequestContext) {
 	idStr := c.Query("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
@@ -93,7 +94,7 @@ func DeleteMeta(c *gin.Context) {
 	common.SuccessResp(c)
 }
 
-func GetMeta(c *gin.Context) {
+func GetMeta(ctx context.Context, c *app.RequestContext) {
 	idStr := c.Query("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {

@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"math"
 	"slices"
 	"time"
@@ -14,7 +15,8 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/OpenListTeam/tache"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/route"
 )
 
 type TaskInfo struct {
@@ -70,17 +72,17 @@ func argsContains[T comparable](v T, slice ...T) bool {
 	return slices.Contains(slice, v)
 }
 
-func getUserInfo(c *gin.Context) (bool, uint, bool) {
-	if user, ok := c.Request.Context().Value(conf.UserKey).(*model.User); ok {
+func getUserInfo(ctx context.Context, c *app.RequestContext) (bool, uint, bool) {
+	if user, ok := ctx.Value(conf.UserKey).(*model.User); ok {
 		return user.IsAdmin(), user.ID, true
 	} else {
 		return false, 0, false
 	}
 }
 
-func getTargetedHandler[T task.TaskExtensionInfo](manager task.Manager[T], callback func(c *gin.Context, task T)) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		isAdmin, uid, ok := getUserInfo(c)
+func getTargetedHandler[T task.TaskExtensionInfo](manager task.Manager[T], callback func(ctx context.Context, c *app.RequestContext, task T)) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		isAdmin, uid, ok := getUserInfo(ctx, c)
 		if !ok {
 			// if there is no bug, here is unreachable
 			common.ErrorStrResp(c, "user invalid", 401)
@@ -96,19 +98,19 @@ func getTargetedHandler[T task.TaskExtensionInfo](manager task.Manager[T], callb
 			common.ErrorStrResp(c, "task not found", 404)
 			return
 		}
-		callback(c, t)
+		callback(ctx, c, t)
 	}
 }
 
-func getBatchHandler[T task.TaskExtensionInfo](manager task.Manager[T], callback func(task T)) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		isAdmin, uid, ok := getUserInfo(c)
+func getBatchHandler[T task.TaskExtensionInfo](manager task.Manager[T], callback func(task T)) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		isAdmin, uid, ok := getUserInfo(ctx, c)
 		if !ok {
 			common.ErrorStrResp(c, "user invalid", 401)
 			return
 		}
 		var tids []string
-		if err := c.ShouldBind(&tids); err != nil {
+		if err := c.BindAndValidate(&tids); err != nil {
 			common.ErrorStrResp(c, "invalid request format", 400)
 			return
 		}
@@ -125,10 +127,10 @@ func getBatchHandler[T task.TaskExtensionInfo](manager task.Manager[T], callback
 	}
 }
 
-func taskRoute[T task.TaskExtensionInfo](g *gin.RouterGroup, manager task.Manager[T], allowRetry ...bool) {
+func taskRoute[T task.TaskExtensionInfo](g *route.RouterGroup, manager task.Manager[T], allowRetry ...bool) {
 	canRetry := len(allowRetry) == 0 || allowRetry[0]
-	g.GET("/undone", func(c *gin.Context) {
-		isAdmin, uid, ok := getUserInfo(c)
+	g.GET("/undone", func(ctx context.Context, c *app.RequestContext) {
+		isAdmin, uid, ok := getUserInfo(ctx, c)
 		if !ok {
 			// if there is no bug, here is unreachable
 			common.ErrorStrResp(c, "user invalid", 401)
@@ -141,8 +143,8 @@ func taskRoute[T task.TaskExtensionInfo](g *gin.RouterGroup, manager task.Manage
 					tache.StateErrored, tache.StateFailing, tache.StateWaitingRetry, tache.StateBeforeRetry)
 		})))
 	})
-	g.GET("/done", func(c *gin.Context) {
-		isAdmin, uid, ok := getUserInfo(c)
+	g.GET("/done", func(ctx context.Context, c *app.RequestContext) {
+		isAdmin, uid, ok := getUserInfo(ctx, c)
 		if !ok {
 			// if there is no bug, here is unreachable
 			common.ErrorStrResp(c, "user invalid", 401)
@@ -153,19 +155,19 @@ func taskRoute[T task.TaskExtensionInfo](g *gin.RouterGroup, manager task.Manage
 				argsContains(task.GetState(), tache.StateCanceled, tache.StateFailed, tache.StateSucceeded)
 		})))
 	})
-	g.POST("/info", getTargetedHandler(manager, func(c *gin.Context, task T) {
+	g.POST("/info", getTargetedHandler(manager, func(ctx context.Context, c *app.RequestContext, task T) {
 		common.SuccessResp(c, getTaskInfo(task))
 	}))
-	g.POST("/cancel", getTargetedHandler(manager, func(c *gin.Context, task T) {
+	g.POST("/cancel", getTargetedHandler(manager, func(ctx context.Context, c *app.RequestContext, task T) {
 		manager.Cancel(task.GetID())
 		common.SuccessResp(c)
 	}))
-	g.POST("/delete", getTargetedHandler(manager, func(c *gin.Context, task T) {
+	g.POST("/delete", getTargetedHandler(manager, func(ctx context.Context, c *app.RequestContext, task T) {
 		manager.Remove(task.GetID())
 		common.SuccessResp(c)
 	}))
 	if canRetry {
-		g.POST("/retry", getTargetedHandler(manager, func(c *gin.Context, task T) {
+		g.POST("/retry", getTargetedHandler(manager, func(ctx context.Context, c *app.RequestContext, task T) {
 			manager.Retry(task.GetID())
 			common.SuccessResp(c)
 		}))
@@ -181,8 +183,8 @@ func taskRoute[T task.TaskExtensionInfo](g *gin.RouterGroup, manager task.Manage
 			manager.Retry(task.GetID())
 		}))
 	}
-	g.POST("/clear_done", func(c *gin.Context) {
-		isAdmin, uid, ok := getUserInfo(c)
+	g.POST("/clear_done", func(ctx context.Context, c *app.RequestContext) {
+		isAdmin, uid, ok := getUserInfo(ctx, c)
 		if !ok {
 			// if there is no bug, here is unreachable
 			common.ErrorStrResp(c, "user invalid", 401)
@@ -194,8 +196,8 @@ func taskRoute[T task.TaskExtensionInfo](g *gin.RouterGroup, manager task.Manage
 		})
 		common.SuccessResp(c)
 	})
-	g.POST("/clear_succeeded", func(c *gin.Context) {
-		isAdmin, uid, ok := getUserInfo(c)
+	g.POST("/clear_succeeded", func(ctx context.Context, c *app.RequestContext) {
+		isAdmin, uid, ok := getUserInfo(ctx, c)
 		if !ok {
 			// if there is no bug, here is unreachable
 			common.ErrorStrResp(c, "user invalid", 401)
@@ -207,8 +209,8 @@ func taskRoute[T task.TaskExtensionInfo](g *gin.RouterGroup, manager task.Manage
 		common.SuccessResp(c)
 	})
 	if canRetry {
-		g.POST("/retry_failed", func(c *gin.Context) {
-			isAdmin, uid, ok := getUserInfo(c)
+		g.POST("/retry_failed", func(ctx context.Context, c *app.RequestContext) {
+			isAdmin, uid, ok := getUserInfo(ctx, c)
 			if !ok {
 				common.ErrorStrResp(c, "user invalid", 401)
 				return
@@ -224,7 +226,7 @@ func taskRoute[T task.TaskExtensionInfo](g *gin.RouterGroup, manager task.Manage
 	}
 }
 
-func SetupTaskRoute(g *gin.RouterGroup) {
+func SetupTaskRoute(g *route.RouterGroup) {
 	taskRoute(g.Group("/upload"), fs.UploadTaskManager)
 	taskRoute(g.Group("/copy"), fs.CopyTaskManager)
 	taskRoute(g.Group("/move"), fs.MoveTaskManager)

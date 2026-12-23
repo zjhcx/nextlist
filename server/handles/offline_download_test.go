@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -16,7 +15,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/offline_download/tool"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
@@ -57,7 +56,7 @@ func TestOfflineDownloadSettingsPreserveSuccessPayloads(t *testing.T) {
 		toolName   string
 		version    string
 		body       string
-		handler    gin.HandlerFunc
+		handler    app.HandlerFunc
 		wantData   string
 		settingKey string
 	}{
@@ -80,7 +79,6 @@ func TestOfflineDownloadSettingsPreserveSuccessPayloads(t *testing.T) {
 			settingKey: conf.QbittorrentUrl,
 		},
 	}
-	gin.SetMode(gin.TestMode)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			fake := &settingsTool{name: test.toolName, version: test.version}
@@ -96,14 +94,15 @@ func TestOfflineDownloadSettingsPreserveSuccessPayloads(t *testing.T) {
 				op.SettingCacheUpdate()
 			})
 
-			response := httptest.NewRecorder()
-			ctx, _ := gin.CreateTestContext(response)
-			ctx.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(test.body))
-			ctx.Request.Header.Set("Content-Type", "application/json")
-			test.handler(ctx)
+			c := app.NewContext(0)
+			c.Request.Header.SetMethod(http.MethodPost)
+			c.Request.SetRequestURI("/")
+			c.Request.SetBodyString(test.body)
+			c.Request.Header.SetContentTypeBytes([]byte("application/json"))
+			test.handler(context.Background(), c)
 
 			var result common.Resp[string]
-			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+			if err := json.Unmarshal(c.Response.Body(), &result); err != nil {
 				t.Fatal(err)
 			}
 			if result.Code != 200 || result.Data != test.wantData {
@@ -139,13 +138,12 @@ func TestValidateOfflineDownloadStorageRejectsWrongNativeTool(t *testing.T) {
 		}
 	})
 
-	response := httptest.NewRecorder()
-	ctx, _ := gin.CreateTestContext(response)
-	if validateOfflineDownloadStorage(ctx, mount, "Thunder") {
+	c := app.NewContext(0)
+	if validateOfflineDownloadStorage(context.Background(), c, mount, "Thunder") {
 		t.Fatal("Local storage unexpectedly accepted as Thunder")
 	}
 	var result common.Resp[any]
-	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+	if err := json.Unmarshal(c.Response.Body(), &result); err != nil {
 		t.Fatal(err)
 	}
 	want := "unsupported storage driver for offline download, only Thunder is supported"

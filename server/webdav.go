@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
+	"encoding/base64"
 	"net/http"
 	"path"
 	"strings"
@@ -15,13 +17,14 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/OpenListTeam/OpenList/v4/server/middlewares"
 	"github.com/OpenListTeam/OpenList/v4/server/webdav"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/route"
 	log "github.com/sirupsen/logrus"
 )
 
 var handler *webdav.Handler
 
-func WebDav(dav *gin.RouterGroup) {
+func WebDav(dav *route.RouterGroup) {
 	handler = &webdav.Handler{
 		Prefix:     path.Join(conf.URL.Path, "/dav"),
 		LockSystem: webdav.NewMemLS(),
@@ -44,19 +47,36 @@ func WebDav(dav *gin.RouterGroup) {
 	dav.Handle("MOVE", "/*path", ServeWebDAV)
 }
 
-func ServeWebDAV(c *gin.Context) {
-	handler.ServeHTTP(c.Writer, c.Request)
+func ServeWebDAV(ctx context.Context, c *app.RequestContext) {
+	common.HertzServeHTTP(ctx, c, handler)
 }
 
-func WebDAVAuth(c *gin.Context) {
-	// check count of login
+func parseBasicAuth(auth string) (username, password string, ok bool) {
+	const prefix = "Basic "
+	if len(auth) < len(prefix) || !strings.EqualFold(auth[:len(prefix)], prefix) {
+		return "", "", false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(auth[len(prefix):])
+	if err != nil {
+		return "", "", false
+	}
+	cs := string(decoded)
+	username, password, ok = strings.Cut(cs, ":")
+	if !ok {
+		return "", "", false
+	}
+	return username, password, true
+}
+
+func WebDAVAuth(ctx context.Context, c *app.RequestContext) {
 	ip := c.ClientIP()
+	method := string(c.Request.Method())
 	guest, _ := op.GetGuest()
 	count, cok := model.LoginCache.Get(ip)
 	if cok && count >= model.DefaultMaxAuthRetries {
-		if c.Request.Method == "OPTIONS" {
-			common.GinAppendValues(c, conf.UserKey, guest)
-			c.Next()
+		if method == "OPTIONS" {
+			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
+			c.Next(ctx)
 			return
 		}
 		c.Status(http.StatusTooManyRequests)
@@ -64,12 +84,12 @@ func WebDAVAuth(c *gin.Context) {
 		model.LoginCache.Expire(ip, model.DefaultLockDuration)
 		return
 	}
-	username, password, ok := c.Request.BasicAuth()
+	authHeader := string(c.GetHeader("Authorization"))
+	username, password, ok := parseBasicAuth(authHeader)
 	if !ok {
-		bt := c.GetHeader("Authorization")
-		log.Debugf("[webdav auth] token: %s", bt)
-		if strings.HasPrefix(bt, "Bearer") {
-			bt = strings.TrimPrefix(bt, "Bearer ")
+		log.Debugf("[webdav auth] token: %s", authHeader)
+		if strings.HasPrefix(authHeader, "Bearer") {
+			bt := strings.TrimPrefix(authHeader, "Bearer ")
 			token := setting.GetStr(conf.Token)
 			if token != "" && subtle.ConstantTimeCompare([]byte(bt), []byte(token)) == 1 {
 				admin, err := op.GetAdmin()
@@ -83,26 +103,26 @@ func WebDAVAuth(c *gin.Context) {
 					c.Abort()
 					return
 				}
-				common.GinAppendValues(c, conf.UserKey, admin)
-				c.Next()
+				ctx = common.ContentWithValues(ctx, conf.UserKey, admin)
+				c.Next(ctx)
 				return
 			}
 		}
-		if c.Request.Method == "OPTIONS" {
-			common.GinAppendValues(c, conf.UserKey, guest)
-			c.Next()
+		if method == "OPTIONS" {
+			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
+			c.Next(ctx)
 			return
 		}
-		c.Writer.Header()["WWW-Authenticate"] = []string{`Basic realm="openlist"`}
+		c.Header("WWW-Authenticate", `Basic realm="openlist"`)
 		c.Status(http.StatusUnauthorized)
 		c.Abort()
 		return
 	}
 	user, err := tryLogin(username, password)
 	if err != nil {
-		if c.Request.Method == "OPTIONS" {
-			common.GinAppendValues(c, conf.UserKey, guest)
-			c.Next()
+		if method == "OPTIONS" {
+			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
+			c.Next(ctx)
 			return
 		}
 		failure := common.ClassifyAuthError(err)
@@ -125,50 +145,29 @@ func WebDAVAuth(c *gin.Context) {
 		c.Abort()
 		return
 	}
-	// at least auth is successful till here
 	model.LoginCache.Del(ip)
 	if user.Disabled || !user.CanWebdavRead() {
-		if c.Request.Method == "OPTIONS" {
-			common.GinAppendValues(c, conf.UserKey, guest)
-			c.Next()
+		if method == "OPTIONS" {
+			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
+			c.Next(ctx)
 			return
 		}
 		c.Status(http.StatusForbidden)
 		c.Abort()
 		return
 	}
-	if (c.Request.Method == "PUT" || c.Request.Method == "MKCOL") && !user.CanWebdavManage() {
+	if (method == "PUT" || method == "MKCOL" || method == "MOVE" || method == "COPY" || method == "DELETE" || method == "PROPPATCH") && !user.CanWebdavManage() {
 		c.Status(http.StatusForbidden)
 		c.Abort()
 		return
 	}
-	if c.Request.Method == "MOVE" && !user.CanWebdavManage() {
-		c.Status(http.StatusForbidden)
-		c.Abort()
-		return
-	}
-	if c.Request.Method == "COPY" && !user.CanWebdavManage() {
-		c.Status(http.StatusForbidden)
-		c.Abort()
-		return
-	}
-	if c.Request.Method == "DELETE" && !user.CanWebdavManage() {
-		c.Status(http.StatusForbidden)
-		c.Abort()
-		return
-	}
-	if c.Request.Method == "PROPPATCH" && !user.CanWebdavManage() {
-		c.Status(http.StatusForbidden)
-		c.Abort()
-		return
-	}
-	common.GinAppendValues(c, conf.UserKey, user)
+	ctx = common.ContentWithValues(ctx, conf.UserKey, user)
 	if user.IsGuest() {
-		common.GinAppendValues(c, conf.MetaPassKey, password)
+		ctx = common.ContentWithValues(ctx, conf.MetaPassKey, password)
 	} else {
-		common.GinAppendValues(c, conf.MetaPassKey, "")
+		ctx = common.ContentWithValues(ctx, conf.MetaPassKey, "")
 	}
-	c.Next()
+	c.Next(ctx)
 }
 
 func tryLogin(username, password string) (*model.User, error) {

@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"net/http/httptest"
 	"sync"
 	"testing"
 
@@ -11,7 +10,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
 var settingCacheMu sync.Mutex
@@ -66,7 +65,6 @@ func TestCanProxyFileIgnoresWebdavProxyURLPolicy(t *testing.T) {
 }
 
 func TestBuildFSLinkInfoUsesProxyWhenStorageRequiresProxy(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	settingCacheMu.Lock()
 	t.Cleanup(func() {
 		op.Cache.ClearAll()
@@ -74,9 +72,10 @@ func TestBuildFSLinkInfoUsesProxyWhenStorageRequiresProxy(t *testing.T) {
 	})
 	op.Cache.SetSetting(conf.LinkExpiration, &model.SettingItem{Key: conf.LinkExpiration, Value: "0"})
 	op.Cache.SetSetting(conf.Token, &model.SettingItem{Key: conf.Token, Value: "test-token"})
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest("POST", "http://example.com/mcp", nil)
-	ctx := context.WithValue(c.Request.Context(), conf.ApiUrlKey, "http://openlist.test")
+	c := app.NewContext(0)
+	c.Request.Header.SetMethod("POST")
+	c.Request.SetRequestURI("http://example.com/mcp")
+	ctx := context.WithValue(context.Background(), conf.ApiUrlKey, "http://openlist.test")
 	storage := &fsLinkTestDriver{
 		config: driver.Config{Name: "Test", OnlyProxy: true},
 		storage: model.Storage{

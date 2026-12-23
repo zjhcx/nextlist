@@ -19,7 +19,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/OpenListTeam/OpenList/v4/server/handles"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
 type fsGetArgs struct {
@@ -27,13 +27,13 @@ type fsGetArgs struct {
 	Password string `json:"password"`
 }
 
-func (s *Server) callFSGet(c *gin.Context, raw json.RawMessage) (any, *rpcError) {
+func (s *Server) callFSGet(ctx context.Context, c *app.RequestContext, raw json.RawMessage) (any, *rpcError) {
 	args, mcpErr := parseFSGetArgs(raw)
 	if mcpErr != nil {
 		return nil, mcpErr
 	}
 
-	user, ok := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user, ok := ctx.Value(conf.UserKey).(*model.User)
 	if !ok || user == nil {
 		return nil, &rpcError{Code: -32603, Message: "missing user context"}
 	}
@@ -54,7 +54,7 @@ func (s *Server) callFSGet(c *gin.Context, raw json.RawMessage) (any, *rpcError)
 		return nil, &rpcError{Code: -32003, Message: "password is incorrect or you have no permission"}
 	}
 
-	ctx := context.WithValue(c.Request.Context(), conf.MetaKey, meta)
+	ctx = context.WithValue(ctx, conf.MetaKey, meta)
 	obj, err := fs.Get(ctx, reqPath, &fs.GetArgs{
 		WithStorageDetails: !user.IsGuest() && !setting.GetBool(conf.HideStorageDetails),
 	})
@@ -116,7 +116,7 @@ func parseFSGetArgs(raw json.RawMessage) (*fsGetArgs, *rpcError) {
 	return args, nil
 }
 
-func buildFSGetRawURL(ctx context.Context, c *gin.Context, reqPath string, obj model.Obj, meta *model.Meta) (string, string, error) {
+func buildFSGetRawURL(ctx context.Context, c *app.RequestContext, reqPath string, obj model.Obj, meta *model.Meta) (string, string, error) {
 	storage, storageErr := fs.GetStorage(reqPath, &fs.GetStoragesArgs{})
 	provider, ok := model.GetProvider(obj)
 	if !ok && storageErr == nil {
@@ -146,7 +146,7 @@ func buildFSGetRawURL(ctx context.Context, c *gin.Context, reqPath string, obj m
 	}
 	link, _, err := fs.Link(ctx, reqPath, model.LinkArgs{
 		IP:       c.ClientIP(),
-		Header:   c.Request.Header,
+		Header:   common.CompatHeader(c),
 		Redirect: true,
 	})
 	if err != nil {

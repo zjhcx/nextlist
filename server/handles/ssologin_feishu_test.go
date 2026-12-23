@@ -14,7 +14,8 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/protocol"
 	"github.com/go-resty/resty/v2"
 )
 
@@ -49,22 +50,18 @@ func setFeishuSSOSettings(t *testing.T) {
 	})
 }
 
-func feishuTestContext(apiUrl, rawURL string, cookies []*http.Cookie) (*gin.Context, *httptest.ResponseRecorder) {
-	gin.SetMode(gin.TestMode)
-	rec := httptest.NewRecorder()
-	c, engine := gin.CreateTestContext(rec)
-	// Matches server.Init, which is what lets GetApiUrl reach the value the
-	// middleware stored on the request context.
-	engine.ContextWithFallback = true
-	req := httptest.NewRequest(http.MethodGet, rawURL, nil)
+func feishuTestContext(apiUrl, rawURL string, cookies []*protocol.Cookie) (context.Context, *app.RequestContext) {
+	ctx := context.Background()
 	if apiUrl != "" {
-		req = req.WithContext(context.WithValue(req.Context(), conf.ApiUrlKey, apiUrl))
+		ctx = context.WithValue(ctx, conf.ApiUrlKey, apiUrl)
 	}
+	c := app.NewContext(0)
+	c.Request.Header.SetMethod(http.MethodGet)
+	c.Request.SetRequestURI(rawURL)
 	for _, cookie := range cookies {
-		req.AddCookie(cookie)
+		c.Request.Header.SetCookie(string(cookie.Key()), string(cookie.Value()))
 	}
-	c.Request = req
-	return c, rec
+	return ctx, c
 }
 
 type feishuRoundTripper struct {
@@ -152,14 +149,14 @@ func ssoIDFromResponse(t *testing.T, body string) string {
 
 func TestFeishuAuthorizeRedirect(t *testing.T) {
 	setFeishuSSOSettings(t)
-	c, rec := feishuTestContext("https://openlist.example.com", "/api/auth/sso?method=sso_get_token", nil)
+	ctx, c := feishuTestContext("https://openlist.example.com", "/api/auth/sso?method=sso_get_token", nil)
 
-	SSOLoginRedirect(c)
+	SSOLoginRedirect(ctx, c)
 
-	if rec.Code != http.StatusFound {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusFound)
+	if c.Response.StatusCode() != http.StatusFound {
+		t.Fatalf("status = %d, want %d", c.Response.StatusCode(), http.StatusFound)
 	}
-	location, err := url.Parse(rec.Header().Get("Location"))
+	location, err := url.Parse(string(c.Response.Header.Peek("Location")))
 	if err != nil {
 		t.Fatalf("parse redirect location: %v", err)
 	}
@@ -186,13 +183,12 @@ func TestFeishuBindingCallback(t *testing.T) {
 	server := feishuTestServer(t)
 	installFeishuMockClient(t, server.URL)
 
-	// Start the binding flow to obtain the signed state and the session cookie.
-	c1, rec1 := feishuTestContext("https://openlist.example.com", "/api/auth/sso?method=get_sso_id", nil)
-	SSOLoginRedirect(c1)
-	if rec1.Code != http.StatusFound {
-		t.Fatalf("redirect status = %d, want %d", rec1.Code, http.StatusFound)
+	ctx1, c1 := feishuTestContext("https://openlist.example.com", "/api/auth/sso?method=get_sso_id", nil)
+	SSOLoginRedirect(ctx1, c1)
+	if c1.Response.StatusCode() != http.StatusFound {
+		t.Fatalf("redirect status = %d, want %d", c1.Response.StatusCode(), http.StatusFound)
 	}
-	location, err := url.Parse(rec1.Header().Get("Location"))
+	location, err := url.Parse(string(c1.Response.Header.Peek("Location")))
 	if err != nil {
 		t.Fatalf("parse redirect location: %v", err)
 	}
@@ -203,20 +199,25 @@ func TestFeishuBindingCallback(t *testing.T) {
 	if got := location.Query().Get("redirect_uri"); got != "https://openlist.example.com/api/auth/sso_callback?method=get_sso_id" {
 		t.Errorf("redirect_uri = %q", got)
 	}
-	cookies := rec1.Result().Cookies()
+	var cookies []*protocol.Cookie
+	c1.Response.Header.VisitAllCookie(func(key, value []byte) {
+		ck := protocol.AcquireCookie()
+		_ = ck.ParseBytes(value)
+		cookies = append(cookies, ck)
+	})
 	if len(cookies) == 0 {
 		t.Fatal("binding redirect must set the SSO binding cookie")
 	}
 
 	callbackURL := "/api/auth/sso_callback?method=get_sso_id&code=feishu-code&state=" + url.QueryEscape(state)
-	c2, rec2 := feishuTestContext("https://openlist.example.com", callbackURL, cookies)
-	SSOLoginCallback(c2)
+	ctx2, c2 := feishuTestContext("https://openlist.example.com", callbackURL, cookies)
+	SSOLoginCallback(ctx2, c2)
 
-	if rec2.Code != http.StatusOK {
-		t.Fatalf("callback status = %d, body = %s", rec2.Code, rec2.Body.String())
+	if c2.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("callback status = %d, body = %s", c2.Response.StatusCode(), string(c2.Response.Body()))
 	}
-	proof := ssoIDFromResponse(t, rec2.Body.String())
-	claims, err := parseSSOBindingToken(c2, proof, ssoBindingProofPurpose)
+	proof := ssoIDFromResponse(t, string(c2.Response.Body()))
+	claims, err := parseSSOBindingToken(ctx2, c2, proof, ssoBindingProofPurpose)
 	if err != nil {
 		t.Fatalf("parse binding proof: %v", err)
 	}
@@ -227,18 +228,18 @@ func TestFeishuBindingCallback(t *testing.T) {
 
 func TestFeishuCallbackRequiresCode(t *testing.T) {
 	setFeishuSSOSettings(t)
-	c, rec := feishuTestContext("https://openlist.example.com", "/api/auth/sso_callback?method=sso_get_token", nil)
+	ctx, c := feishuTestContext("https://openlist.example.com", "/api/auth/sso_callback?method=sso_get_token", nil)
 
-	SSOLoginCallback(c)
+	SSOLoginCallback(ctx, c)
 
-	// The API reports errors in the JSON body with HTTP 200.
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	if c.Response.StatusCode() != http.StatusOK {
+		t.Fatalf("status = %d, want %d", c.Response.StatusCode(), http.StatusOK)
 	}
-	if !strings.Contains(rec.Body.String(), "No code provided") {
-		t.Errorf("body = %s, want missing code error", rec.Body.String())
+	body := string(c.Response.Body())
+	if !strings.Contains(body, "No code provided") {
+		t.Errorf("body = %s, want missing code error", body)
 	}
-	if !strings.Contains(rec.Body.String(), `"code":400`) {
-		t.Errorf("body = %s, want error code 400", rec.Body.String())
+	if !strings.Contains(body, `"code":400`) {
+		t.Errorf("body = %s, want error code 400", body)
 	}
 }

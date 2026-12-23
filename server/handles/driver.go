@@ -1,22 +1,23 @@
 package handles
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
-func ListDriverInfo(c *gin.Context) {
+func ListDriverInfo(ctx context.Context, c *app.RequestContext) {
 	common.SuccessResp(c, op.GetDriverInfoMap())
 }
 
-func ListDriverNames(c *gin.Context) {
+func ListDriverNames(ctx context.Context, c *app.RequestContext) {
 	common.SuccessResp(c, op.GetDriverNames())
 }
 
-func GetDriverInfo(c *gin.Context) {
+func GetDriverInfo(ctx context.Context, c *app.RequestContext) {
 	driverName := c.Query("driver")
 	infoMap := op.GetDriverInfoMap()
 	items, ok := infoMap[driverName]

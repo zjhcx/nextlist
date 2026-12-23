@@ -1,11 +1,13 @@
 package middlewares
 
 import (
+	"context"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -18,6 +20,7 @@ type filter struct {
 var filterList []*filter
 
 func initFilterList() {
+	filterList = nil
 	for _, s := range conf.Conf.Log.Filter.Filters {
 		f := new(filter)
 
@@ -31,15 +34,17 @@ func initFilterList() {
 		}
 
 		if s.Path != "" {
-			f.Path = &s.Path
+			pathVal := s.Path
+			f.Path = &pathVal
 		}
 
 		if s.Method != "" {
-			f.Method = &s.Method
+			methodVal := s.Method
+			f.Method = &methodVal
 		}
 
 		if f.CIDR == nil && f.Path == nil && f.Method == nil {
-			log.Warnf("filter %s is empty, skipping", s)
+			log.Warnf("filter %+v is empty, skipping", s)
 			continue
 		}
 
@@ -50,35 +55,31 @@ func initFilterList() {
 	log.Infof("Loaded %d log filters.", len(filterList))
 }
 
-func skiperDecider(c *gin.Context) bool {
-	// every filter need metch all condithon as filter match
-	// so if any condithon not metch, skip this filter
-	// all filters misatch, log this request
-
+func skiperDecider(c *app.RequestContext) bool {
+	reqPath := string(c.URI().Path())
+	reqMethod := string(c.Request.Method())
 	for _, f := range filterList {
 		if f.CIDR != nil {
-			cip := netip.MustParseAddr(c.ClientIP())
-			if !f.CIDR.Contains(cip) {
+			cip, err := netip.ParseAddr(c.ClientIP())
+			if err != nil || !f.CIDR.Contains(cip) {
 				continue
 			}
 		}
 
 		if f.Path != nil {
 			if (*f.Path)[0] == '/' {
-				// match path as prefix/exact path
-				if !strings.HasPrefix(c.Request.URL.Path, *f.Path) {
+				if !strings.HasPrefix(reqPath, *f.Path) {
 					continue
 				}
 			} else {
-				// match path as relative path
-				if !strings.Contains(c.Request.URL.Path, "/"+*f.Path) {
+				if !strings.Contains(reqPath, "/"+*f.Path) {
 					continue
 				}
 			}
 		}
 
 		if f.Method != nil {
-			if *f.Method != c.Request.Method {
+			if *f.Method != reqMethod {
 				continue
 			}
 		}
@@ -89,11 +90,27 @@ func skiperDecider(c *gin.Context) bool {
 	return false
 }
 
-func FilteredLogger() gin.HandlerFunc {
-	initFilterList()
+// AccessLogger logs requests to logrus standard output, optionally skipping
+// requests matched by filterList.
+func AccessLogger() app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		start := time.Now()
+		c.Next(ctx)
+		if len(filterList) > 0 && skiperDecider(c) {
+			return
+		}
+		latency := time.Since(start)
+		log.StandardLogger().Infof("[HERTZ] %d | %13v | %15s | %-7s %q",
+			c.Response.StatusCode(),
+			latency,
+			c.ClientIP(),
+			string(c.Request.Method()),
+			string(c.Request.RequestURI()),
+		)
+	}
+}
 
-	return gin.LoggerWithConfig(gin.LoggerConfig{
-		Output: log.StandardLogger().Out,
-		Skip:   skiperDecider,
-	})
+func FilteredLogger() app.HandlerFunc {
+	initFilterList()
+	return AccessLogger()
 }

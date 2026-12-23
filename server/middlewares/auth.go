@@ -1,6 +1,7 @@
 package middlewares
 
 import (
+	"context"
 	"crypto/subtle"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
@@ -8,24 +9,24 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 	log "github.com/sirupsen/logrus"
 )
 
 // Auth is a middleware that checks if the user is logged in.
 // if token is empty, set user to guest
-func Auth(allowDisabledGuest bool) func(c *gin.Context) {
-	return func(c *gin.Context) {
-		token := c.GetHeader("Authorization")
+func Auth(allowDisabledGuest bool) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		token := string(c.GetHeader("Authorization"))
 		if subtle.ConstantTimeCompare([]byte(token), []byte(setting.GetStr(conf.Token))) == 1 {
 			admin, err := op.GetAdmin()
 			if err != nil {
 				common.ErrorDatabaseOrInternal(c, err)
 				return
 			}
-			common.GinAppendValues(c, conf.UserKey, admin)
+			ctx = common.ContentWithValues(ctx, conf.UserKey, admin)
 			log.Debugf("use admin token: %+v", admin)
-			c.Next()
+			c.Next(ctx)
 			return
 		}
 		if token == "" {
@@ -39,9 +40,9 @@ func Auth(allowDisabledGuest bool) func(c *gin.Context) {
 				c.Abort()
 				return
 			}
-			common.GinAppendValues(c, conf.UserKey, guest)
+			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
 			log.Debugf("use empty token: %+v", guest)
-			c.Next()
+			c.Next(ctx)
 			return
 		}
 		userClaims, err := common.ParseToken(token)
@@ -66,31 +67,31 @@ func Auth(allowDisabledGuest bool) func(c *gin.Context) {
 			c.Abort()
 			return
 		}
-		common.GinAppendValues(c, conf.UserKey, user)
+		ctx = common.ContentWithValues(ctx, conf.UserKey, user)
 		log.Debugf("use login token: %+v", user)
-		c.Next()
+		c.Next(ctx)
 	}
 }
 
 // Authn is Auth that also allows a disabled guest user.
 var Authn = Auth(true)
 
-func AuthNotGuest(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+func AuthNotGuest(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if user.IsGuest() {
 		common.ErrorStrResp(c, "You are a guest", 403)
 		c.Abort()
 	} else {
-		c.Next()
+		c.Next(ctx)
 	}
 }
 
-func AuthAdmin(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+func AuthAdmin(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if !user.IsAdmin() {
 		common.ErrorStrResp(c, "You are not an admin", 403)
 		c.Abort()
 	} else {
-		c.Next()
+		c.Next(ctx)
 	}
 }

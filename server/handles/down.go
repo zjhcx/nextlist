@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	stdpath "path"
@@ -15,9 +16,11 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/net"
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
+	"github.com/OpenListTeam/OpenList/v4/internal/stream"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/common/adaptor"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -29,8 +32,8 @@ func shouldCountDownload(req *http.Request) bool {
 	return rangeHeader == "" || strings.HasPrefix(rangeHeader, "bytes=0-")
 }
 
-func Down(c *gin.Context) {
-	rawPath := c.Request.Context().Value(conf.PathKey).(string)
+func Down(ctx context.Context, c *app.RequestContext) {
+	rawPath := ctx.Value(conf.PathKey).(string)
 	filename := stdpath.Base(rawPath)
 	storage, err := fs.GetStorage(rawPath, &fs.GetStoragesArgs{})
 	if err != nil {
@@ -38,127 +41,150 @@ func Down(c *gin.Context) {
 		return
 	}
 	if common.ShouldProxy(storage, filename) {
-		Proxy(c)
+		Proxy(ctx, c)
 		return
-	} else {
-		link, _, err := fs.Link(c.Request.Context(), rawPath, model.LinkArgs{
-			IP:       c.ClientIP(),
-			Header:   c.Request.Header,
-			Type:     c.Query("type"),
-			Redirect: true,
-		})
-		if err != nil {
-			common.ErrorPage(c, err, 500)
-			return
-		}
-		redirect(c, link)
 	}
+	link, _, err := fs.Link(ctx, rawPath, model.LinkArgs{
+		IP:       c.ClientIP(),
+		Header:   common.CompatHeader(c),
+		Type:     c.Query("type"),
+		Redirect: true,
+	})
+	if err != nil {
+		common.ErrorPage(c, err, 500)
+		return
+	}
+	redirect(c, link)
 }
 
-func Proxy(c *gin.Context) {
-	rawPath := c.Request.Context().Value(conf.PathKey).(string)
+func Proxy(ctx context.Context, c *app.RequestContext) {
+	rawPath := ctx.Value(conf.PathKey).(string)
 	filename := stdpath.Base(rawPath)
 	storage, err := fs.GetStorage(rawPath, &fs.GetStoragesArgs{})
 	if err != nil {
 		common.ErrorPage(c, err, 500)
 		return
 	}
-	// 支持 ?force 参数强制代理（用于媒体库等需要 JS 加载文件内容的场景，避免 CORS 问题）
 	_, forceProxy := c.GetQuery("force")
 	if forceProxy || canProxy(storage, filename) {
 		if _, ok := c.GetQuery("d"); !ok {
 			if url := common.GenerateDownProxyURL(storage.GetStorage(), rawPath); url != "" {
-				if shouldCountDownload(c.Request) {
-					db.RecordDownload(1, 0)
+				if string(c.Request.Method()) == http.MethodGet {
+					rangeHeader := strings.TrimSpace(string(c.GetHeader("Range")))
+					if rangeHeader == "" || strings.HasPrefix(rangeHeader, "bytes=0-") {
+						db.RecordDownload(1, 0)
+					}
 				}
-				c.Redirect(302, url)
+				c.Redirect(302, []byte(url))
 				return
 			}
 		}
-		link, file, err := fs.Link(c.Request.Context(), rawPath, model.LinkArgs{
-			Header: c.Request.Header,
+		link, file, err := fs.Link(ctx, rawPath, model.LinkArgs{
+			Header: common.CompatHeader(c),
 			Type:   c.Query("type"),
 		})
 		if err != nil {
 			common.ErrorPage(c, err, 500)
 			return
 		}
-		proxy(c, link, file, storage.GetStorage().ProxyRange)
+		proxy(ctx, c, link, file, storage.GetStorage().ProxyRange)
 	} else {
 		common.ErrorPage(c, errors.New("proxy not allowed"), 403)
 		return
 	}
 }
 
-func redirect(c *gin.Context, link *model.Link) {
+func redirect(c *app.RequestContext, link *model.Link) {
 	defer link.Close()
 	var err error
 	c.Header("Referrer-Policy", "no-referrer")
 	c.Header("Cache-Control", "max-age=0, no-cache, no-store, must-revalidate")
 	if setting.GetBool(conf.ForwardDirectLinkParams) {
-		query := c.Request.URL.Query()
-		for _, v := range conf.SlicesMap[conf.IgnoreDirectLinkParams] {
-			query.Del(v)
-		}
-		link.URL, err = utils.InjectQuery(link.URL, query)
-		if err != nil {
-			common.ErrorPage(c, err, 500)
-			return
+		req, reqErr := adaptor.GetCompatRequest(&c.Request)
+		if reqErr == nil {
+			query := req.URL.Query()
+			for _, v := range conf.SlicesMap[conf.IgnoreDirectLinkParams] {
+				query.Del(v)
+			}
+			link.URL, err = utils.InjectQuery(link.URL, query)
+			if err != nil {
+				common.ErrorPage(c, err, 500)
+				return
+			}
 		}
 	}
-	if shouldCountDownload(c.Request) {
-		db.RecordDownload(1, 0)
+	if string(c.Request.Method()) == http.MethodGet {
+		rangeHeader := strings.TrimSpace(string(c.GetHeader("Range")))
+		if rangeHeader == "" || strings.HasPrefix(rangeHeader, "bytes=0-") {
+			db.RecordDownload(1, 0)
+		}
 	}
-	c.Redirect(302, link.URL)
+	c.Redirect(302, []byte(link.URL))
 }
 
-func proxy(c *gin.Context, link *model.Link, file model.Obj, proxyRange bool) {
+func proxy(ctx context.Context, c *app.RequestContext, link *model.Link, file model.Obj, proxyRange bool) {
 	defer link.Close()
 	var err error
 	if link.URL != "" && setting.GetBool(conf.ForwardDirectLinkParams) {
-		query := c.Request.URL.Query()
-		for _, v := range conf.SlicesMap[conf.IgnoreDirectLinkParams] {
-			query.Del(v)
-		}
-		link.URL, err = utils.InjectQuery(link.URL, query)
-		if err != nil {
-			common.ErrorPage(c, err, 500)
-			return
+		req, reqErr := adaptor.GetCompatRequest(&c.Request)
+		if reqErr == nil {
+			query := req.URL.Query()
+			for _, v := range conf.SlicesMap[conf.IgnoreDirectLinkParams] {
+				query.Del(v)
+			}
+			link.URL, err = utils.InjectQuery(link.URL, query)
+			if err != nil {
+				common.ErrorPage(c, err, 500)
+				return
+			}
 		}
 	}
 	if proxyRange {
-		link = common.ProxyRange(c, link, file.GetSize())
+		link = common.ProxyRange(ctx, link, file.GetSize())
 	}
-	Writer := &common.WrittenResponseWriter{ResponseWriter: c.Writer}
-	err = common.Proxy(Writer, c.Request, link, file)
-	if c.Request.Method == http.MethodGet && Writer.IsWritten() {
-		var count int64
-		if shouldCountDownload(c.Request) {
-			count = 1
+
+	var proxyErr error
+	var written bool
+	var writtenBytes int64
+	downloadLimiter := common.GetDownloadLimiter(ctx)
+
+	adaptor.HertzHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetW := w
+		if downloadLimiter != nil {
+			targetW = &common.InterceptResponseWriter{
+				ResponseWriter: w,
+				Writer: &stream.RateLimitWriter{
+					Writer:  w,
+					Limiter: downloadLimiter,
+					Ctx:     r.Context(),
+				},
+			}
 		}
-		db.RecordDownload(count, Writer.BytesWritten())
-	}
-	if err == nil {
-		return
-	}
-	if Writer.IsWritten() {
-		log.Errorf("%s %s local proxy error: %+v", c.Request.Method, c.Request.URL.Path, err)
-	} else {
-		if statusCode, ok := errs.UnwrapOrSelf(err).(net.HttpStatusCodeError); ok {
-			common.ErrorPage(c, err, int(statusCode), true)
-		} else {
-			common.ErrorPage(c, err, 500, true)
+		ww := &common.WrittenResponseWriter{ResponseWriter: targetW}
+		proxyErr = common.Proxy(ww, r, link, file)
+		written = ww.IsWritten()
+		writtenBytes = ww.BytesWritten()
+		if r.Method == http.MethodGet && written {
+			var count int64
+			if shouldCountDownload(r) {
+				count = 1
+			}
+			db.RecordDownload(count, writtenBytes)
 		}
+		if proxyErr != nil && !written {
+			if statusCode, ok := errs.UnwrapOrSelf(proxyErr).(net.HttpStatusCodeError); ok {
+				http.Error(w, proxyErr.Error(), int(statusCode))
+			} else {
+				http.Error(w, proxyErr.Error(), http.StatusInternalServerError)
+			}
+		}
+	}))(ctx, c)
+
+	if proxyErr != nil && written {
+		log.Errorf("%s %s local proxy error: %+v", string(c.Request.Method()), string(c.URI().Path()), proxyErr)
 	}
 }
 
-// TODO need optimize
-// when can be proxy?
-// 1. text file
-// 2. config.MustProxy()
-// 3. storage.WebProxy
-// 4. proxy_types
-// solution: text_file + shouldProxy()
 func canProxy(storage driver.Driver, filename string) bool {
 	if storage.Config().MustProxy() || storage.GetStorage().WebProxy || storage.GetStorage().WebdavProxyURL() {
 		return true

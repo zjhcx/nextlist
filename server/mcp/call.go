@@ -1,10 +1,11 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
 type toolCallParams struct {
@@ -17,7 +18,7 @@ type toolResultContent struct {
 	Text string `json:"text"`
 }
 
-func (s *Server) handleToolsCall(c *gin.Context, req request) (int, response) {
+func (s *Server) handleToolsCall(ctx context.Context, c *app.RequestContext, req request) (int, response) {
 	var params toolCallParams
 	if len(req.Params) == 0 {
 		return http.StatusBadRequest, response{
@@ -40,11 +41,11 @@ func (s *Server) handleToolsCall(c *gin.Context, req request) (int, response) {
 	)
 	switch params.Name {
 	case "openlist.fs.list":
-		result, err = s.callFSList(c, params.Arguments)
+		result, err = s.callFSList(ctx, c, params.Arguments)
 	case "openlist.fs.get":
-		result, err = s.callFSGet(c, params.Arguments)
+		result, err = s.callFSGet(ctx, c, params.Arguments)
 	case "openlist.fs.link":
-		result, err = s.callFSLink(c, params.Arguments)
+		result, err = s.callFSLink(ctx, c, params.Arguments)
 	default:
 		return http.StatusOK, response{
 			JSONRPC: "2.0",

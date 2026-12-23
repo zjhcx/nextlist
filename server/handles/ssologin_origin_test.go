@@ -2,45 +2,37 @@ package handles
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
-func ssoTestContext(apiUrl string) (*gin.Context, *httptest.ResponseRecorder) {
-	gin.SetMode(gin.TestMode)
-	rec := httptest.NewRecorder()
-	c, engine := gin.CreateTestContext(rec)
-	// Matches server.Init, which is what lets GetApiUrl reach the value the
-	// middleware stored on the request context.
-	engine.ContextWithFallback = true
-	req := httptest.NewRequest(http.MethodGet, "/api/auth/sso?method=sso_get_token", nil)
+func ssoTestContext(apiUrl string) (context.Context, *app.RequestContext) {
+	ctx := context.Background()
 	if apiUrl != "" {
-		req = req.WithContext(context.WithValue(req.Context(), conf.ApiUrlKey, apiUrl))
+		ctx = context.WithValue(ctx, conf.ApiUrlKey, apiUrl)
 	}
-	c.Request = req
-	// Keep setting lookups off the (uninitialised) database: ssoTargetOrigin
-	// reads sso_postmessage_origin through the setting cache.
+	c := app.NewContext(0)
+	c.Request.Header.SetMethod("GET")
+	c.Request.SetRequestURI("/api/auth/sso?method=sso_get_token")
 	op.Cache.SetSetting(conf.SSOPostMessageOrigin, &model.SettingItem{
 		Key:   conf.SSOPostMessageOrigin,
 		Value: "",
 	})
-	return c, rec
+	return ctx, c
 }
 
 // A page that opens the SSO endpoint in a popup must not be able to read the
 // token: the postMessage target origin has to name the site, never "*".
 func TestSSOPostMessagePinsTargetOrigin(t *testing.T) {
-	c, rec := ssoTestContext("https://openlist.example.com/base")
-	ssoPostMessage(c, map[string]string{"token": "secret-token"})
+	ctx, c := ssoTestContext("https://openlist.example.com/base")
+	ssoPostMessage(ctx, c, map[string]string{"token": "secret-token"})
 
-	body := rec.Body.String()
+	body := string(c.Response.Body())
 	if strings.Contains(body, `"*"`) || strings.Contains(body, `, '*'`) {
 		t.Fatalf("wildcard target origin present in response:\n%s", body)
 	}
@@ -56,16 +48,16 @@ func TestSSOPostMessagePinsTargetOrigin(t *testing.T) {
 // be able to point the target at the frontend origin. The configured origin
 // must win over the API origin.
 func TestSSOPostMessageUsesConfiguredOrigin(t *testing.T) {
-	c, rec := ssoTestContext("https://api.example.com/base")
+	ctx, c := ssoTestContext("https://api.example.com/base")
 	op.Cache.SetSetting(conf.SSOPostMessageOrigin, &model.SettingItem{
 		Key:   conf.SSOPostMessageOrigin,
 		Value: "https://frontend.example.com",
 	})
 	defer op.Cache.ClearAll()
 
-	ssoPostMessage(c, map[string]string{"token": "secret-token"})
+	ssoPostMessage(ctx, c, map[string]string{"token": "secret-token"})
 
-	body := rec.Body.String()
+	body := string(c.Response.Body())
 	if !strings.Contains(body, `"https://frontend.example.com"`) {
 		t.Errorf("expected the configured origin as target, got:\n%s", body)
 	}
@@ -74,10 +66,10 @@ func TestSSOPostMessageUsesConfiguredOrigin(t *testing.T) {
 // If the site URL cannot be resolved the fallback must tighten delivery to
 // same-origin openers, not widen it back to every origin.
 func TestSSOPostMessageFallsBackToSameOrigin(t *testing.T) {
-	c, rec := ssoTestContext("")
-	ssoPostMessage(c, map[string]string{"token": "secret-token"})
+	ctx, c := ssoTestContext("")
+	ssoPostMessage(ctx, c, map[string]string{"token": "secret-token"})
 
-	body := rec.Body.String()
+	body := string(c.Response.Body())
 	if strings.Contains(body, `"*"`) {
 		t.Fatalf("fallback must not be a wildcard origin:\n%s", body)
 	}
@@ -89,10 +81,10 @@ func TestSSOPostMessageFallsBackToSameOrigin(t *testing.T) {
 // userID comes from the identity provider, so it must be encoded rather than
 // interpolated into the JS string literal it used to land in.
 func TestSSOPostMessageEscapesProviderControlledValue(t *testing.T) {
-	c, rec := ssoTestContext("https://openlist.example.com")
-	ssoPostMessage(c, map[string]string{"sso_id": `"});alert(document.domain);//`})
+	ctx, c := ssoTestContext("https://openlist.example.com")
+	ssoPostMessage(ctx, c, map[string]string{"sso_id": `"});alert(document.domain);//`})
 
-	body := rec.Body.String()
+	body := string(c.Response.Body())
 	if strings.Contains(body, `alert(document.domain)`) && !strings.Contains(body, `\"`) {
 		t.Fatalf("provider value was not escaped:\n%s", body)
 	}

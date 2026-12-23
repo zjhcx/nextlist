@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,7 +18,8 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils/random"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/OpenListTeam/OpenList/v4/server/middlewares"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/route"
 )
 
 const (
@@ -77,15 +79,15 @@ var supportedProtocolVersions = map[string]struct{}{
 	"2025-06-18": {},
 }
 
-func Register(g *gin.RouterGroup) {
+func Register(g *route.RouterGroup) {
 	mcpGroup := g.Group("/mcp", middlewares.Auth(false), middlewares.AuthAdmin)
 	mcpGroup.GET("", defaultServer.handleGet)
 	mcpGroup.POST("", defaultServer.handlePost)
 	mcpGroup.DELETE("", defaultServer.handleDelete)
 }
 
-func (s *Server) handleGet(c *gin.Context) {
-	if !validateOrigin(c.Request) {
+func (s *Server) handleGet(ctx context.Context, c *app.RequestContext) {
+	if !validateOrigin(c) {
 		c.Status(http.StatusForbidden)
 		return
 	}
@@ -93,12 +95,12 @@ func (s *Server) handleGet(c *gin.Context) {
 	c.Status(http.StatusMethodNotAllowed)
 }
 
-func (s *Server) handlePost(c *gin.Context) {
-	if !validateOrigin(c.Request) {
+func (s *Server) handlePost(ctx context.Context, c *app.RequestContext) {
+	if !validateOrigin(c) {
 		c.Status(http.StatusForbidden)
 		return
 	}
-	if !acceptsStreamableHTTP(c.GetHeader("Accept")) {
+	if !acceptsStreamableHTTP(string(c.GetHeader("Accept"))) {
 		c.JSON(http.StatusNotAcceptable, response{
 			JSONRPC: "2.0",
 			Error: &rpcError{
@@ -109,7 +111,17 @@ func (s *Server) handlePost(c *gin.Context) {
 		return
 	}
 
-	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	var body []byte
+	var err error
+	if c.Request.IsBodyStream() {
+		body, err = io.ReadAll(io.LimitReader(c.RequestBodyStream(), 1<<20))
+	} else {
+		raw := c.Request.Body()
+		if len(raw) > 1<<20 {
+			raw = raw[:1<<20]
+		}
+		body = raw
+	}
 	if err != nil {
 		c.JSON(http.StatusBadRequest, response{
 			JSONRPC: "2.0",
@@ -136,10 +148,10 @@ func (s *Server) handlePost(c *gin.Context) {
 	}
 
 	if req.Method == "initialize" {
-		s.handleInitialize(c, req)
+		s.handleInitialize(ctx, c, req)
 		return
 	}
-	sessionID := c.GetHeader(SessionHeader)
+	sessionID := string(c.GetHeader(SessionHeader))
 	if sessionID == "" {
 		c.JSON(http.StatusBadRequest, response{
 			JSONRPC: "2.0",
@@ -159,7 +171,7 @@ func (s *Server) handlePost(c *gin.Context) {
 		return
 	}
 
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if currentSession.userID != user.ID {
 		c.JSON(http.StatusNotFound, response{
 			JSONRPC: "2.0",
@@ -169,7 +181,7 @@ func (s *Server) handlePost(c *gin.Context) {
 		return
 	}
 
-	if !s.validateRequestProtocolVersion(c.GetHeader(ProtocolVersionHeader), currentSession.protocolVersion) {
+	if !s.validateRequestProtocolVersion(string(c.GetHeader(ProtocolVersionHeader)), currentSession.protocolVersion) {
 		c.JSON(http.StatusBadRequest, response{
 			JSONRPC: "2.0",
 			ID:      req.ID,
@@ -203,7 +215,7 @@ func (s *Server) handlePost(c *gin.Context) {
 			})
 			return
 		}
-		status, resp := s.handleToolsCall(c, req)
+		status, resp := s.handleToolsCall(ctx, c, req)
 		c.JSON(status, resp)
 	default:
 		c.JSON(http.StatusOK, response{
@@ -214,7 +226,7 @@ func (s *Server) handlePost(c *gin.Context) {
 	}
 }
 
-func (s *Server) handleInitialize(c *gin.Context, req request) {
+func (s *Server) handleInitialize(ctx context.Context, c *app.RequestContext, req request) {
 	var params initializeParams
 	if len(req.Params) > 0 {
 		if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -229,8 +241,8 @@ func (s *Server) handleInitialize(c *gin.Context, req request) {
 
 	protocolVersion := negotiateProtocolVersion(params.ProtocolVersion)
 	currentSession := s.initializeSession(
-		c.Request.Context().Value(conf.UserKey).(*model.User).ID,
-		c.GetHeader(SessionHeader),
+		ctx.Value(conf.UserKey).(*model.User).ID,
+		string(c.GetHeader(SessionHeader)),
 		protocolVersion,
 	)
 	c.Header(SessionHeader, currentSession.id)
@@ -272,19 +284,19 @@ func (s *Server) initializeSession(userID uint, requestedID string, protocolVers
 	return s.createSessionLocked(userID, protocolVersion, now)
 }
 
-func (s *Server) handleDelete(c *gin.Context) {
-	if !validateOrigin(c.Request) {
+func (s *Server) handleDelete(ctx context.Context, c *app.RequestContext) {
+	if !validateOrigin(c) {
 		c.Status(http.StatusForbidden)
 		return
 	}
 
-	currentSession, ok := s.getSession(c.GetHeader(SessionHeader))
+	currentSession, ok := s.getSession(string(c.GetHeader(SessionHeader)))
 	if !ok {
 		c.Status(http.StatusNotFound)
 		return
 	}
 
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if currentSession.userID != user.ID {
 		c.Status(http.StatusNotFound)
 		return
@@ -503,8 +515,8 @@ func acceptsStreamableHTTP(accept string) bool {
 	return hasJSON || hasSSE
 }
 
-func validateOrigin(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
+func validateOrigin(c *app.RequestContext) bool {
+	origin := string(c.GetHeader("Origin"))
 	if origin == "" {
 		return true
 	}
@@ -513,11 +525,11 @@ func validateOrigin(r *http.Request) bool {
 	if err != nil || originURL.Host == "" {
 		return false
 	}
-	if strings.EqualFold(originURL.Host, r.Host) {
-		return strings.EqualFold(originURL.Scheme, requestScheme(r))
+	if strings.EqualFold(originURL.Host, string(c.Host())) {
+		return strings.EqualFold(originURL.Scheme, requestScheme(c))
 	}
 
-	siteURL := common.GetApiUrlFromRequest(r)
+	siteURL := common.GetApiUrlFromHertz(c)
 	if siteURL == "" {
 		return false
 	}
@@ -528,8 +540,8 @@ func validateOrigin(r *http.Request) bool {
 	return strings.EqualFold(originURL.Host, siteParsed.Host) && strings.EqualFold(originURL.Scheme, siteParsed.Scheme)
 }
 
-func requestScheme(r *http.Request) string {
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+func requestScheme(c *app.RequestContext) string {
+	if common.IsTLS(c) || string(c.GetHeader("X-Forwarded-Proto")) == "https" {
 		return "https"
 	}
 	return "http"

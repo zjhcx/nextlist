@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"strings"
 
 	"errors"
@@ -12,10 +13,11 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/internal/task"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 )
 
-func saveAndInitOfflineDownloadTool(c *gin.Context, name string, items []model.SettingItem) (string, bool) {
+func saveAndInitOfflineDownloadTool(ctx context.Context, c *app.RequestContext, name string, items []model.SettingItem) (string, bool) {
 	if err := op.SaveSettingItems(items); err != nil {
 		common.ErrorResp(c, err, 500)
 		return "", false
@@ -33,7 +35,7 @@ func saveAndInitOfflineDownloadTool(c *gin.Context, name string, items []model.S
 	return version, true
 }
 
-func validateOfflineDownloadStorage(c *gin.Context, tempDir, nativeTool string) bool {
+func validateOfflineDownloadStorage(ctx context.Context, c *app.RequestContext, tempDir, nativeTool string) bool {
 	if tempDir == "" {
 		return true
 	}
@@ -58,9 +60,9 @@ type SetAria2Req struct {
 	Secret string `json:"secret" form:"secret"`
 }
 
-func SetAria2(c *gin.Context) {
+func SetAria2(ctx context.Context, c *app.RequestContext) {
 	var req SetAria2Req
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -68,7 +70,7 @@ func SetAria2(c *gin.Context) {
 		{Key: conf.Aria2Uri, Value: req.Uri, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 		{Key: conf.Aria2Secret, Value: req.Secret, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 	}
-	version, ok := saveAndInitOfflineDownloadTool(c, "aria2", items)
+	version, ok := saveAndInitOfflineDownloadTool(ctx, c, "aria2", items)
 	if !ok {
 		return
 	}
@@ -80,9 +82,9 @@ type SetQbittorrentReq struct {
 	Seedtime string `json:"seedtime" form:"seedtime"`
 }
 
-func SetQbittorrent(c *gin.Context) {
+func SetQbittorrent(ctx context.Context, c *app.RequestContext) {
 	var req SetQbittorrentReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -90,7 +92,7 @@ func SetQbittorrent(c *gin.Context) {
 		{Key: conf.QbittorrentUrl, Value: req.Url, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 		{Key: conf.QbittorrentSeedtime, Value: req.Seedtime, Type: conf.TypeNumber, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 	}
-	if _, ok := saveAndInitOfflineDownloadTool(c, "qBittorrent", items); !ok {
+	if _, ok := saveAndInitOfflineDownloadTool(ctx, c, "qBittorrent", items); !ok {
 		return
 	}
 	common.SuccessResp(c, "ok")
@@ -101,9 +103,9 @@ type SetTransmissionReq struct {
 	Seedtime string `json:"seedtime" form:"seedtime"`
 }
 
-func SetTransmission(c *gin.Context) {
+func SetTransmission(ctx context.Context, c *app.RequestContext) {
 	var req SetTransmissionReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -111,7 +113,7 @@ func SetTransmission(c *gin.Context) {
 		{Key: conf.TransmissionUri, Value: req.Uri, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 		{Key: conf.TransmissionSeedtime, Value: req.Seedtime, Type: conf.TypeNumber, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 	}
-	if _, ok := saveAndInitOfflineDownloadTool(c, "Transmission", items); !ok {
+	if _, ok := saveAndInitOfflineDownloadTool(ctx, c, "Transmission", items); !ok {
 		return
 	}
 	common.SuccessResp(c, "ok")
@@ -121,19 +123,19 @@ type Set115Req struct {
 	TempDir string `json:"temp_dir" form:"temp_dir"`
 }
 
-func Set115(c *gin.Context) {
+func Set115(ctx context.Context, c *app.RequestContext) {
 	var req Set115Req
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if !validateOfflineDownloadStorage(c, req.TempDir, "115 Cloud") {
+	if !validateOfflineDownloadStorage(ctx, c, req.TempDir, "115 Cloud") {
 		return
 	}
 	items := []model.SettingItem{
 		{Key: conf.Pan115TempDir, Value: req.TempDir, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 	}
-	if _, ok := saveAndInitOfflineDownloadTool(c, "115 Cloud", items); !ok {
+	if _, ok := saveAndInitOfflineDownloadTool(ctx, c, "115 Cloud", items); !ok {
 		return
 	}
 	common.SuccessResp(c, "ok")
@@ -143,19 +145,19 @@ type Set115OpenReq struct {
 	TempDir string `json:"temp_dir" form:"temp_dir"`
 }
 
-func Set115Open(c *gin.Context) {
+func Set115Open(ctx context.Context, c *app.RequestContext) {
 	var req Set115OpenReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if !validateOfflineDownloadStorage(c, req.TempDir, "115 Open") {
+	if !validateOfflineDownloadStorage(ctx, c, req.TempDir, "115 Open") {
 		return
 	}
 	items := []model.SettingItem{
 		{Key: conf.Pan115OpenTempDir, Value: req.TempDir, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 	}
-	if _, ok := saveAndInitOfflineDownloadTool(c, "115 Open", items); !ok {
+	if _, ok := saveAndInitOfflineDownloadTool(ctx, c, "115 Open", items); !ok {
 		return
 	}
 	common.SuccessResp(c, "ok")
@@ -165,19 +167,19 @@ type Set123PanReq struct {
 	TempDir string `json:"temp_dir" form:"temp_dir"`
 }
 
-func Set123Pan(c *gin.Context) {
+func Set123Pan(ctx context.Context, c *app.RequestContext) {
 	var req Set123PanReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if !validateOfflineDownloadStorage(c, req.TempDir, "123Pan") {
+	if !validateOfflineDownloadStorage(ctx, c, req.TempDir, "123Pan") {
 		return
 	}
 	items := []model.SettingItem{
 		{Key: conf.Pan123TempDir, Value: req.TempDir, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 	}
-	if _, ok := saveAndInitOfflineDownloadTool(c, "123Pan", items); !ok {
+	if _, ok := saveAndInitOfflineDownloadTool(ctx, c, "123Pan", items); !ok {
 		return
 	}
 	common.SuccessResp(c, "ok")
@@ -188,20 +190,20 @@ type Set123OpenReq struct {
 	CallbackUrl string `json:"callback_url" form:"callback_url"`
 }
 
-func Set123Open(c *gin.Context) {
+func Set123Open(ctx context.Context, c *app.RequestContext) {
 	var req Set123OpenReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if !validateOfflineDownloadStorage(c, req.TempDir, "123 Open") {
+	if !validateOfflineDownloadStorage(ctx, c, req.TempDir, "123 Open") {
 		return
 	}
 	items := []model.SettingItem{
 		{Key: conf.Pan123OpenTempDir, Value: req.TempDir, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 		{Key: conf.Pan123OpenOfflineDownloadCallbackUrl, Value: req.CallbackUrl, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 	}
-	if _, ok := saveAndInitOfflineDownloadTool(c, "123 Open", items); !ok {
+	if _, ok := saveAndInitOfflineDownloadTool(ctx, c, "123 Open", items); !ok {
 		return
 	}
 	common.SuccessResp(c, "ok")
@@ -211,19 +213,19 @@ type SetPikPakReq struct {
 	TempDir string `json:"temp_dir" form:"temp_dir"`
 }
 
-func SetPikPak(c *gin.Context) {
+func SetPikPak(ctx context.Context, c *app.RequestContext) {
 	var req SetPikPakReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if !validateOfflineDownloadStorage(c, req.TempDir, "PikPak") {
+	if !validateOfflineDownloadStorage(ctx, c, req.TempDir, "PikPak") {
 		return
 	}
 	items := []model.SettingItem{
 		{Key: conf.PikPakTempDir, Value: req.TempDir, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 	}
-	if _, ok := saveAndInitOfflineDownloadTool(c, "PikPak", items); !ok {
+	if _, ok := saveAndInitOfflineDownloadTool(ctx, c, "PikPak", items); !ok {
 		return
 	}
 	common.SuccessResp(c, "ok")
@@ -233,19 +235,19 @@ type SetThunderReq struct {
 	TempDir string `json:"temp_dir" form:"temp_dir"`
 }
 
-func SetThunder(c *gin.Context) {
+func SetThunder(ctx context.Context, c *app.RequestContext) {
 	var req SetThunderReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if !validateOfflineDownloadStorage(c, req.TempDir, "Thunder") {
+	if !validateOfflineDownloadStorage(ctx, c, req.TempDir, "Thunder") {
 		return
 	}
 	items := []model.SettingItem{
 		{Key: conf.ThunderTempDir, Value: req.TempDir, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 	}
-	if _, ok := saveAndInitOfflineDownloadTool(c, "Thunder", items); !ok {
+	if _, ok := saveAndInitOfflineDownloadTool(ctx, c, "Thunder", items); !ok {
 		return
 	}
 	common.SuccessResp(c, "ok")
@@ -255,19 +257,19 @@ type SetThunderXReq struct {
 	TempDir string `json:"temp_dir" form:"temp_dir"`
 }
 
-func SetThunderX(c *gin.Context) {
+func SetThunderX(ctx context.Context, c *app.RequestContext) {
 	var req SetThunderXReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if !validateOfflineDownloadStorage(c, req.TempDir, "ThunderX") {
+	if !validateOfflineDownloadStorage(ctx, c, req.TempDir, "ThunderX") {
 		return
 	}
 	items := []model.SettingItem{
 		{Key: conf.ThunderXTempDir, Value: req.TempDir, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 	}
-	if _, ok := saveAndInitOfflineDownloadTool(c, "ThunderX", items); !ok {
+	if _, ok := saveAndInitOfflineDownloadTool(ctx, c, "ThunderX", items); !ok {
 		return
 	}
 	common.SuccessResp(c, "ok")
@@ -277,19 +279,19 @@ type SetThunderBrowserReq struct {
 	TempDir string `json:"temp_dir" form:"temp_dir"`
 }
 
-func SetThunderBrowser(c *gin.Context) {
+func SetThunderBrowser(ctx context.Context, c *app.RequestContext) {
 	var req SetThunderBrowserReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if !validateOfflineDownloadStorage(c, req.TempDir, "ThunderBrowser") {
+	if !validateOfflineDownloadStorage(ctx, c, req.TempDir, "ThunderBrowser") {
 		return
 	}
 	items := []model.SettingItem{
 		{Key: conf.ThunderBrowserTempDir, Value: req.TempDir, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 	}
-	if _, ok := saveAndInitOfflineDownloadTool(c, "ThunderBrowser", items); !ok {
+	if _, ok := saveAndInitOfflineDownloadTool(ctx, c, "ThunderBrowser", items); !ok {
 		return
 	}
 	common.SuccessResp(c, "ok")
@@ -299,25 +301,25 @@ type SetGuangYaPanReq struct {
 	TempDir string `json:"temp_dir" form:"temp_dir"`
 }
 
-func SetGuangYaPan(c *gin.Context) {
+func SetGuangYaPan(ctx context.Context, c *app.RequestContext) {
 	var req SetGuangYaPanReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if !validateOfflineDownloadStorage(c, req.TempDir, "GuangYaPan") {
+	if !validateOfflineDownloadStorage(ctx, c, req.TempDir, "GuangYaPan") {
 		return
 	}
 	items := []model.SettingItem{
 		{Key: conf.GuangYaPanTempDir, Value: req.TempDir, Type: conf.TypeString, Group: model.OFFLINE_DOWNLOAD, Flag: model.PRIVATE},
 	}
-	if _, ok := saveAndInitOfflineDownloadTool(c, "GuangYaPan", items); !ok {
+	if _, ok := saveAndInitOfflineDownloadTool(ctx, c, "GuangYaPan", items); !ok {
 		return
 	}
 	common.SuccessResp(c, "ok")
 }
 
-func OfflineDownloadTools(c *gin.Context) {
+func OfflineDownloadTools(ctx context.Context, c *app.RequestContext) {
 	tools := tool.Tools.NamesForPath(c.Query("path"))
 	common.SuccessResp(c, tools)
 }
@@ -329,15 +331,15 @@ type AddOfflineDownloadReq struct {
 	DeletePolicy string   `json:"delete_policy"`
 }
 
-func AddOfflineDownload(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+func AddOfflineDownload(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if !user.CanAddOfflineDownloadTasks() {
 		common.ErrorStrResp(c, "permission denied", 403)
 		return
 	}
 
 	var req AddOfflineDownloadReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -363,7 +365,7 @@ func AddOfflineDownload(c *gin.Context) {
 			continue
 		}
 
-		t, err := tool.AddURL(c, &tool.AddURLArgs{
+		t, err := tool.AddURL(ctx, &tool.AddURLArgs{
 			URL:          trimmedUrl,
 			DstDirPath:   reqPath,
 			Tool:         req.Tool,
@@ -377,7 +379,7 @@ func AddOfflineDownload(c *gin.Context) {
 			tasks = append(tasks, t)
 		}
 	}
-	common.SuccessResp(c, gin.H{
+	common.SuccessResp(c, hutils.H{
 		"tasks": getTaskInfos(tasks),
 	})
 }

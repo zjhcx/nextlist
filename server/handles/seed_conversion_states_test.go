@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/OpenListTeam/OpenList/v4/pkg/torrent"
-	"github.com/gin-gonic/gin"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 )
 
 // crossingSeed 构造一个「pieces 跨文件」的多文件种子：每个文件大小都不是
@@ -34,9 +34,9 @@ func crossingSeed() *torrent.Seed {
 	return seed
 }
 
-func conversionState(t *testing.T, states gin.H, format string) gin.H {
+func conversionState(t *testing.T, states hutils.H, format string) hutils.H {
 	t.Helper()
-	state, ok := states[format].(gin.H)
+	state, ok := states[format].(hutils.H)
 	if !ok {
 		t.Fatalf("missing conversion state for %q", format)
 	}

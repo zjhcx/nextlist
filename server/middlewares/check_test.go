@@ -1,43 +1,43 @@
 package middlewares
 
 import (
+	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/common/config"
+	"github.com/cloudwego/hertz/pkg/common/ut"
+	"github.com/cloudwego/hertz/pkg/route"
 )
 
 func TestStoragesLoadedAdmitsRequestOrigin(t *testing.T) {
-	originalMode := gin.Mode()
-	gin.SetMode(gin.TestMode)
 	originalConf := conf.Conf
 	originalLoaded := conf.StoragesLoaded
 	t.Cleanup(func() {
-		gin.SetMode(originalMode)
 		conf.Conf = originalConf
 		conf.StoragesLoaded = originalLoaded
 	})
 	conf.StoragesLoaded = true
 
-	router := gin.New()
+	router := route.NewEngine(config.NewOptions(nil))
 	router.Use(StoragesLoaded)
-	router.GET("/", func(c *gin.Context) {
-		c.String(http.StatusOK, conf.GetApiUrl(c.Request.Context()))
+	router.GET("/", func(ctx context.Context, c *app.RequestContext) {
+		c.String(http.StatusOK, "%s", conf.GetApiUrl(ctx))
 	})
 
-	assertOrigin := func(name, siteURL, target string, header http.Header, want string) {
+	assertOrigin := func(name, siteURL, target string, header map[string]string, want string) {
 		t.Run(name, func(t *testing.T) {
 			conf.Conf = &conf.Config{SiteURL: siteURL}
 
-			req := httptest.NewRequest(http.MethodGet, target, nil)
-			req.Header = header
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, req)
-
-			if got := rec.Body.String(); got != want {
-				t.Fatalf("origin = %q, want %q", got, want)
+			var headers []ut.Header
+			for k, v := range header {
+				headers = append(headers, ut.Header{Key: k, Value: v})
+			}
+			w := ut.PerformRequest(router, http.MethodGet, target, nil, headers...)
+			if got := w.Result().Body(); string(got) != want {
+				t.Fatalf("origin = %q, want %q", string(got), want)
 			}
 		})
 	}
@@ -53,9 +53,9 @@ func TestStoragesLoadedAdmitsRequestOrigin(t *testing.T) {
 		"forwarded request",
 		"",
 		"http://internal.example/",
-		http.Header{
-			"X-Forwarded-Proto": {"https"},
-			"X-Forwarded-Host":  {"public.example"},
+		map[string]string{
+			"X-Forwarded-Proto": "https",
+			"X-Forwarded-Host":  "public.example",
 		},
 		"https://public.example",
 	)

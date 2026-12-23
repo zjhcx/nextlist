@@ -1,18 +1,20 @@
 package middlewares
 
 import (
+	"context"
+
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
-func SharingIdParse(c *gin.Context) {
+func SharingIdParse(ctx context.Context, c *app.RequestContext) {
 	sid := c.Param("sid")
-	common.GinAppendValues(c, conf.SharingIDKey, sid)
-	c.Next()
+	ctx = common.ContentWithValues(ctx, conf.SharingIDKey, sid)
+	c.Next(ctx)
 }
 
-func EmptyPathParse(c *gin.Context) {
-	common.GinAppendValues(c, conf.PathKey, "/")
-	c.Next()
+func EmptyPathParse(ctx context.Context, c *app.RequestContext) {
+	ctx = common.ContentWithValues(ctx, conf.PathKey, "/")
+	c.Next(ctx)
 }
