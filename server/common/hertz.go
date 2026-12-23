@@ -90,9 +90,60 @@ func CompatRequest(ctx context.Context, c *app.RequestContext) (*http.Request, e
 	return req, nil
 }
 
+type headResponseWriter struct {
+	header      http.Header
+	statusCode  int
+	wroteHeader bool
+}
+
+func (w *headResponseWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+
+func (w *headResponseWriter) WriteHeader(statusCode int) {
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+	w.statusCode = statusCode
+}
+
+func (w *headResponseWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return len(p), nil
+}
+
+func (w *headResponseWriter) Flush() {}
+
 // HertzServeHTTP executes an http.Handler with Hertz, applying any rate limiters
-// attached to ctx.
+// attached to ctx and preserving Content-Length on HEAD responses.
 func HertzServeHTTP(ctx context.Context, c *app.RequestContext, h http.Handler) {
+	if string(c.Request.Method()) == http.MethodHead {
+		req, err := CompatRequest(ctx, c)
+		if err != nil {
+			c.SetStatusCode(http.StatusInternalServerError)
+			return
+		}
+		rw := &headResponseWriter{}
+		h.ServeHTTP(rw, req)
+		status := rw.statusCode
+		if status == 0 {
+			status = http.StatusOK
+		}
+		for k, vals := range rw.header {
+			for _, v := range vals {
+				c.Response.Header.Add(k, v)
+			}
+		}
+		c.Response.Header.SetStatusCode(status)
+		c.Response.SkipBody = true
+		return
+	}
 	uploadLimiter := GetUploadLimiter(ctx)
 	downloadLimiter := GetDownloadLimiter(ctx)
 	wrapped := h
