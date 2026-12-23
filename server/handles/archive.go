@@ -46,28 +46,13 @@ type ArchiveContentResp struct {
 	Children []ArchiveContentResp `json:"children"`
 }
 
-func toObjsRespWithoutSignAndThumb(obj model.Obj) ObjResp {
-	return ObjResp{
-		Name:        obj.GetName(),
-		Size:        obj.GetSize(),
-		IsDir:       obj.IsDir(),
-		Modified:    obj.ModTime(),
-		Created:     obj.CreateTime(),
-		HashInfoStr: obj.GetHash().String(),
-		HashInfo:    obj.GetHash().Export(),
-		Sign:        "",
-		Thumb:       "",
-		Type:        utils.GetObjType(obj.GetName(), obj.IsDir()),
-	}
-}
-
 func toContentResp(objs []model.ObjTree) []ArchiveContentResp {
 	if objs == nil {
 		return nil
 	}
 	ret, _ := utils.SliceConvert(objs, func(src model.ObjTree) (ArchiveContentResp, error) {
 		return ArchiveContentResp{
-			ObjResp:  toObjsRespWithoutSignAndThumb(src),
+			ObjResp:  baseObjResp(src),
 			Children: toContentResp(src.GetChildren()),
 		}, nil
 	})
@@ -218,9 +203,7 @@ func FsArchiveList(ctx context.Context, c *app.RequestContext, req *ArchiveListR
 		return
 	}
 	total, objs := pagination(objs, &req.PageReq)
-	ret, _ := utils.SliceConvert(objs, func(src model.Obj) (ObjResp, error) {
-		return toObjsRespWithoutSignAndThumb(src), nil
-	})
+	ret := utils.MustSliceConvert(objs, baseObjResp)
 	common.SuccessResp(c, common.PageResp{
 		Content: ret,
 		Total:   int64(total),

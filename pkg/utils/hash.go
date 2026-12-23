@@ -203,6 +203,13 @@ func NewHashInfo(ht *HashType, str string) HashInfo {
 }
 
 func (hi HashInfo) String() string {
+	// Keep the two empty representations distinct in the legacy hashinfo field.
+	if hi.h == nil {
+		return "null"
+	}
+	if len(hi.h) == 0 {
+		return "{}"
+	}
 	result, err := json.Marshal(hi.h)
 	if err != nil {
 		return ""

@@ -23,6 +23,12 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+func sharedObjResp(obj model.Obj) ObjResp {
+	resp := baseObjResp(obj)
+	resp.Thumb, _ = model.GetThumb(obj)
+	return resp
+}
+
 func SharingGet(ctx context.Context, c *app.RequestContext, req *FsGetReq) {
 	sid, path, _ := strings.Cut(strings.TrimPrefix(req.Path, "/"), "/")
 	if sid == "" {
@@ -45,20 +51,8 @@ func SharingGet(ctx context.Context, c *app.RequestContext, req *FsGetReq) {
 			url += "?pwd=" + s.Pwd
 		}
 	}
-	thumb, _ := model.GetThumb(obj)
 	common.SuccessResp(c, FsGetResp{
-		ObjResp: ObjResp{
-			Name:        obj.GetName(),
-			Size:        obj.GetSize(),
-			IsDir:       obj.IsDir(),
-			Modified:    obj.ModTime(),
-			Created:     obj.CreateTime(),
-			HashInfoStr: obj.GetHash().String(),
-			HashInfo:    obj.GetHash().Export(),
-			Sign:        "",
-			Type:        utils.GetObjType(obj.GetName(), obj.IsDir()),
-			Thumb:       thumb,
-		},
+		ObjResp:  sharedObjResp(obj),
 		RawURL:   url,
 		Readme:   s.Readme,
 		Header:   s.Header,
@@ -83,21 +77,7 @@ func SharingList(ctx context.Context, c *app.RequestContext, req *ListReq) {
 	}
 	total, objs := pagination(objs, &req.PageReq)
 	common.SuccessResp(c, FsListResp{
-		Content: utils.MustSliceConvert(objs, func(obj model.Obj) ObjResp {
-			thumb, _ := model.GetThumb(obj)
-			return ObjResp{
-				Name:        obj.GetName(),
-				Size:        obj.GetSize(),
-				IsDir:       obj.IsDir(),
-				Modified:    obj.ModTime(),
-				Created:     obj.CreateTime(),
-				HashInfoStr: obj.GetHash().String(),
-				HashInfo:    obj.GetHash().Export(),
-				Sign:        "",
-				Thumb:       thumb,
-				Type:        utils.GetObjType(obj.GetName(), obj.IsDir()),
-			}
-		}),
+		Content:  utils.MustSliceConvert(objs, sharedObjResp),
 		Total:    int64(total),
 		Readme:   s.Readme,
 		Header:   s.Header,
@@ -181,9 +161,7 @@ func SharingArchiveList(ctx context.Context, c *app.RequestContext, req *Archive
 		return
 	}
 	total, objs := pagination(objs, &req.PageReq)
-	ret, _ := utils.SliceConvert(objs, func(src model.Obj) (ObjResp, error) {
-		return toObjsRespWithoutSignAndThumb(src), nil
-	})
+	ret := utils.MustSliceConvert(objs, baseObjResp)
 	common.SuccessResp(c, common.PageResp{
 		Content: ret,
 		Total:   int64(total),

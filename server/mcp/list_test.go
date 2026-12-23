@@ -3,7 +3,21 @@ package mcp
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/OpenListTeam/OpenList/v4/internal/model"
+	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 )
+
+func TestMCPObjResp(t *testing.T) {
+	if got := toObjResp(nil, "/", false); got == nil || len(got) != 0 {
+		t.Fatalf("expected non-nil empty MCP list, got %#v", got)
+	}
+	obj := &model.Object{Name: "dir", IsFolder: true, HashInfo: utils.NewHashInfo(utils.MD5, "abc")}
+	resp := toObjResp([]model.Obj{obj}, "/", false)[0]
+	if resp.HashInfoStr != `{"md5":"abc"}` || resp.HashInfo[utils.MD5] != "abc" {
+		t.Fatalf("unexpected hash fields: %#v", resp)
+	}
+}
 
 func TestParseFSListArgsRequiresPath(t *testing.T) {
 	assertFSListPathRequired(t, json.RawMessage(`{"refresh":true}`))

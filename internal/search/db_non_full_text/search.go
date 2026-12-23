@@ -8,7 +8,9 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/search/searcher"
 )
 
-type DB struct{}
+type DB struct{ *db.SearchIndexCache }
+
+func newDB() *DB { return &DB{SearchIndexCache: &db.SearchIndexCache{}} }
 
 func (D DB) Config() searcher.Config {
 	return config

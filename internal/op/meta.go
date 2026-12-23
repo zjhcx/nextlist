@@ -1,13 +1,14 @@
 package op
 
 import (
+	"errors"
 	"fmt"
 	stdpath "path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
-
-	"errors"
+	"unicode"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
@@ -19,45 +20,29 @@ import (
 )
 
 var metaCache = cache.NewMemCache(cache.WithShards[*model.Meta](2))
-var metaSnapshotMu sync.Mutex
-var metaSnapshot []model.Meta
-var metaSnapshotLoaded bool
-
-// metaG maybe not needed
+var metaSnapshotMu sync.RWMutex
+var metaSnapshot map[string]*model.Meta // nil values mark ambiguous folded paths
 var metaG singleflight.Group[*model.Meta]
+var metaBatchG singleflight.Group[struct{}]
 
 func GetNearestMeta(path string) (*model.Meta, error) {
-	return getNearestMeta(utils.FixAndCleanPath(path))
-}
-func getNearestMeta(path string) (*model.Meta, error) {
-	var metas []model.Meta
-	loaded := false
+	path = utils.FixAndCleanPath(path)
+	var snapshot map[string]*model.Meta
 	for {
-		meta, err := GetMetaByPath(path)
-		if err == nil {
-			return meta, nil
-		}
+		meta, err := getMetaByPath(path)
 		if err != errs.MetaNotFound {
-			return nil, err
+			return meta, err
 		}
-		if !loaded {
-			metas, err = getMetaSnapshot()
+		if snapshot == nil {
+			snapshot, err = getMetaSnapshot()
 			if err != nil {
 				return nil, err
 			}
-			loaded = true
 		}
-		var matched *model.Meta
-		for i := range metas {
-			if !strings.EqualFold(utils.FixAndCleanPath(metas[i].Path), path) {
-				continue
-			}
-			if matched != nil {
+		if matched, ok := snapshot[foldMetaPath(path)]; ok {
+			if matched == nil {
 				return nil, fmt.Errorf("multiple metas match %q case-insensitively", path)
 			}
-			matched = &metas[i]
-		}
-		if matched != nil {
 			return matched, nil
 		}
 		if path == "/" {
@@ -67,86 +52,161 @@ func getNearestMeta(path string) (*model.Meta, error) {
 	}
 }
 
-func getMetaSnapshot() ([]model.Meta, error) {
+// Use the same equivalence classes as strings.EqualFold, including e.g. ſ/S
+// and the two lowercase sigmas. SimpleFold wraps to the smallest rune in its
+// cycle. Prefer lowercase ASCII so common paths need no allocation.
+func foldMetaPath(path string) string {
+	return strings.Map(func(r rune) rune {
+		if r > unicode.MaxASCII {
+			next := unicode.SimpleFold(r)
+			for next > r {
+				next = unicode.SimpleFold(next)
+			}
+			r = next
+		}
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, path)
+}
+
+func getMetaSnapshot() (map[string]*model.Meta, error) {
+	metaSnapshotMu.RLock()
+	snapshot := metaSnapshot
+	metaSnapshotMu.RUnlock()
+	if snapshot != nil {
+		return snapshot, nil
+	}
 	metaSnapshotMu.Lock()
 	defer metaSnapshotMu.Unlock()
-	if metaSnapshotLoaded {
+	if metaSnapshot != nil {
 		return metaSnapshot, nil
 	}
 	metas, err := db.GetAllMetas()
 	if err != nil {
 		return nil, err
 	}
-	metaSnapshot = metas
-	metaSnapshotLoaded = true
-	return metaSnapshot, nil
+	snapshot = make(map[string]*model.Meta, len(metas))
+	for i := range metas {
+		key := foldMetaPath(utils.FixAndCleanPath(metas[i].Path))
+		if _, exists := snapshot[key]; exists {
+			snapshot[key] = nil
+		} else {
+			snapshot[key] = &metas[i]
+		}
+	}
+	metaSnapshot = snapshot
+	return snapshot, nil
 }
 
 func GetMetaByPath(path string) (*model.Meta, error) {
 	return getMetaByPath(utils.FixAndCleanPath(path))
 }
+
+func cacheMeta(path string, meta *model.Meta) {
+	if meta == nil {
+		metaCache.Set(path, nil)
+	} else {
+		metaCache.Set(path, meta, cache.WithEx[*model.Meta](time.Hour))
+	}
+}
+
+// PrefetchMetas warms the exact lookup cache only. All errors and unsupported
+// dialects fall through to normal path-by-path resolution in listing order.
+func PrefetchMetas(paths []string) {
+	if len(paths) < 2 {
+		return
+	}
+	switch db.GetDb().Dialector.Name() {
+	case "sqlite", "postgres":
+	default:
+		return
+	}
+	var missing []string
+	for _, path := range paths {
+		path = utils.FixAndCleanPath(path)
+		if _, ok := metaCache.Get(path); !ok {
+			missing = append(missing, path)
+		}
+	}
+	if len(missing) < 2 {
+		return
+	}
+	// Concurrent listings with overlapping misses can share a prefetch. Any
+	// remaining misses are handled by getMetaByPath.
+	metaBatchG.Do(missing[0], func() (struct{}, error) {
+		metaSnapshotMu.RLock()
+		defer metaSnapshotMu.RUnlock()
+		for batch := range slices.Chunk(missing, 256) {
+			matches, err := db.GetMetasByPaths(batch)
+			if err != nil {
+				return struct{}{}, err
+			}
+			for _, path := range batch {
+				cacheMeta(path, matches[path])
+			}
+		}
+		return struct{}{}, nil
+	})
+}
+
 func getMetaByPath(path string) (*model.Meta, error) {
-	meta, ok := metaCache.Get(path)
-	if ok {
+	if meta, ok := metaCache.Get(path); ok {
 		if meta == nil {
-			return meta, errs.MetaNotFound
+			return nil, errs.MetaNotFound
 		}
 		return meta, nil
 	}
+	metaSnapshotMu.RLock()
+	defer metaSnapshotMu.RUnlock()
 	meta, err, _ := metaG.Do(path, func() (*model.Meta, error) {
-		_meta, err := db.GetMetaByPath(path)
+		meta, err := db.GetMetaByPath(path)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				metaCache.Set(path, nil)
+				cacheMeta(path, nil)
 				return nil, errs.MetaNotFound
 			}
 			return nil, err
 		}
-		metaCache.Set(path, _meta, cache.WithEx[*model.Meta](time.Hour))
-		return _meta, nil
+		cacheMeta(path, meta)
+		return meta, nil
 	})
 	return meta, err
 }
 
+// Invalidate after the write, including aliases accepted by the DB collation.
+// The write lock excludes in-flight cache fills until invalidation is complete.
+func invalidateMetas() {
+	metaCache.Clear()
+	metaSnapshot = nil
+	metaSnapshotMu.Unlock()
+}
+
 func DeleteMetaById(id uint) error {
-	old, err := db.GetMetaById(id)
-	if err != nil {
+	metaSnapshotMu.Lock()
+	defer invalidateMetas()
+	if _, err := db.GetMetaById(id); err != nil {
 		return err
 	}
-	metaCache.Del(old.Path)
-	metaSnapshotMu.Lock()
-	defer metaSnapshotMu.Unlock()
-	err = db.DeleteMetaById(id)
-	metaSnapshot = nil
-	metaSnapshotLoaded = false
-	return err
+	return db.DeleteMetaById(id)
 }
 
 func UpdateMeta(u *model.Meta) error {
 	u.Path = utils.FixAndCleanPath(u.Path)
-	old, err := db.GetMetaById(u.ID)
-	if err != nil {
+	metaSnapshotMu.Lock()
+	defer invalidateMetas()
+	if _, err := db.GetMetaById(u.ID); err != nil {
 		return err
 	}
-	metaCache.Del(old.Path)
-	metaCache.Del(u.Path)
-	metaSnapshotMu.Lock()
-	defer metaSnapshotMu.Unlock()
-	err = db.UpdateMeta(u)
-	metaSnapshot = nil
-	metaSnapshotLoaded = false
-	return err
+	return db.UpdateMeta(u)
 }
 
 func CreateMeta(u *model.Meta) error {
 	u.Path = utils.FixAndCleanPath(u.Path)
-	metaCache.Del(u.Path)
 	metaSnapshotMu.Lock()
-	defer metaSnapshotMu.Unlock()
-	err := db.CreateMeta(u)
-	metaSnapshot = nil
-	metaSnapshotLoaded = false
-	return err
+	defer invalidateMetas()
+	return db.CreateMeta(u)
 }
 
 func GetMetaById(id uint) (*model.Meta, error) {

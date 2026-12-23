@@ -170,15 +170,17 @@ var liveProps = map[xml.Name]struct {
 	},
 }
 
-// TODO(nigeltao) merge props and allprop?
-
 // Props returns the status of the properties named pnames for resource name.
 func props(ctx context.Context, ls LockSystem, name string, fi model.Obj, pnames []xml.Name) ([]Propstat, error) {
-	isDir := fi.IsDir()
 	deadProps, err := getDeadProps(ctx, name)
 	if err != nil {
 		return nil, err
 	}
+	return propsWithDeadProps(ctx, ls, fi, pnames, deadProps)
+}
+
+func propsWithDeadProps(ctx context.Context, ls LockSystem, fi model.Obj, pnames []xml.Name, deadProps map[xml.Name]Property) ([]Propstat, error) {
+	isDir := fi.IsDir()
 	pstatOK := Propstat{Status: http.StatusOK}
 	pstatNotFound := Propstat{Status: http.StatusNotFound}
 	for _, pn := range pnames {
@@ -201,11 +203,15 @@ func props(ctx context.Context, ls LockSystem, name string, fi model.Obj, pnames
 
 // Propnames returns the property names defined for resource name.
 func propnames(ctx context.Context, name string, fi model.Obj) ([]xml.Name, error) {
-	isDir := fi.IsDir()
 	deadProps, err := getDeadProps(ctx, name)
 	if err != nil {
 		return nil, err
 	}
+	return propnamesWithDeadProps(fi, deadProps), nil
+}
+
+func propnamesWithDeadProps(fi model.Obj, deadProps map[xml.Name]Property) []xml.Name {
+	isDir := fi.IsDir()
 	pnames := make([]xml.Name, 0, len(liveProps)+len(deadProps))
 	for pn, prop := range liveProps {
 		if prop.findFn != nil && (prop.dir || !isDir) {
@@ -215,25 +221,28 @@ func propnames(ctx context.Context, name string, fi model.Obj) ([]xml.Name, erro
 	for pn := range deadProps {
 		pnames = append(pnames, pn)
 	}
-	return pnames, nil
+	return pnames
 }
 
 // Allprop returns the properties defined for resource name and the properties named in include.
 func allprop(ctx context.Context, ls LockSystem, name string, fi model.Obj, include []xml.Name) ([]Propstat, error) {
-	pnames, err := propnames(ctx, name, fi)
+	deadProps, err := getDeadProps(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	nameset := make(map[xml.Name]bool)
-	for _, pn := range pnames {
-		nameset[pn] = true
-	}
-	for _, pn := range include {
-		if !nameset[pn] {
-			pnames = append(pnames, pn)
+	pnames := propnamesWithDeadProps(fi, deadProps)
+	if len(include) > 0 {
+		nameset := make(map[xml.Name]bool, len(pnames))
+		for _, pn := range pnames {
+			nameset[pn] = true
+		}
+		for _, pn := range include {
+			if !nameset[pn] {
+				pnames = append(pnames, pn)
+			}
 		}
 	}
-	return props(ctx, ls, name, fi, pnames)
+	return propsWithDeadProps(ctx, ls, fi, pnames, deadProps)
 }
 
 // Patch patches the properties of resource name.

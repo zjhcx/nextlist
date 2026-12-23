@@ -2,10 +2,93 @@ package handles
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
+	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
+	"github.com/OpenListTeam/OpenList/v4/server/common"
+	"github.com/cloudwego/hertz/pkg/app"
 )
+
+type countHashObj struct {
+	model.Obj
+	calls int
+}
+
+func (o *countHashObj) GetHash() utils.HashInfo {
+	o.calls++
+	return o.Obj.GetHash()
+}
+
+func TestToObjsResp(t *testing.T) {
+	if toObjsResp(nil, "/", false) != nil || toObjsResp([]model.Obj{}, "/", false) != nil {
+		t.Fatal("empty HTTP content and related fields must serialize as null")
+	}
+	for _, tc := range []struct {
+		hash utils.HashInfo
+		want string
+	}{
+		{utils.HashInfo{}, "null"},
+		{utils.NewHashInfo(nil, ""), "{}"},
+		{utils.NewHashInfo(utils.MD5, "abc"), `{"md5":"abc"}`},
+	} {
+		obj := &countHashObj{Obj: &model.Object{Name: "dir", IsFolder: true, HashInfo: tc.hash}}
+		c := app.NewContext(0)
+		common.SuccessResp(c, FsListResp{Content: toObjsResp([]model.Obj{obj}, "/", false)})
+		var resp struct {
+			Data struct {
+				Content []struct {
+					Text  string          `json:"hashinfo"`
+					Hash  json.RawMessage `json:"hash_info"`
+					Mount json.RawMessage `json:"mount_details"`
+				} `json:"content"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(c.Response.Body(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if len(resp.Data.Content) != 1 || obj.calls != 1 {
+			t.Fatalf("unexpected response %s, GetHash called %d times", c.Response.Body(), obj.calls)
+		}
+		got := resp.Data.Content[0]
+		if got.Text != tc.want || string(got.Hash) != tc.want || got.Mount != nil {
+			t.Fatalf("unexpected JSON for hash %s: %s", tc.want, c.Response.Body())
+		}
+	}
+}
+
+func TestObjRespVisibility(t *testing.T) {
+	details := &model.StorageDetails{}
+	obj := &model.ObjStorageDetails{Obj: &model.ObjThumb{
+		Object:    model.Object{Name: "dir", IsFolder: true},
+		Thumbnail: model.Thumbnail{Thumbnail: "thumb"},
+	}, StorageDetails: details}
+	if got := fsObjResp(obj, "/", false); got.Thumb != "thumb" || got.MountDetails != details {
+		t.Fatalf("unexpected filesystem metadata: %#v", got)
+	}
+	if got := sharedObjResp(obj); got.Thumb != "thumb" || got.MountDetails != nil || got.Sign != "" {
+		t.Fatalf("unexpected share metadata: %#v", got)
+	}
+	if got := baseObjResp(obj); got.Thumb != "" || got.MountDetails != nil || got.Sign != "" {
+		t.Fatalf("unexpected archive metadata: %#v", got)
+	}
+}
+
+func BenchmarkToObjsResp(b *testing.B) {
+	for _, n := range []int{0, 100, 1000, 10000} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			objs := make([]model.Obj, n)
+			for i := range objs {
+				objs[i] = &model.Object{Name: strconv.Itoa(i), IsFolder: true, HashInfo: utils.NewHashInfo(utils.MD5, "abc")}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				toObjsResp(objs, "/", false)
+			}
+		})
+	}
+}
 
 func TestGetReadme(t *testing.T) {
 	tests := []struct {

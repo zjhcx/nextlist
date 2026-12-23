@@ -91,6 +91,8 @@ func TestCopyForMoveHandlesReadOnlyDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(srcPath, 0o755)
+	// Restore write access after checking the copied mode so TempDir can remove data.
+	defer os.Chmod(dstPath, 0o755)
 
 	driver := &Local{mkdirPerm: 0o755}
 	if err := driver.copyForMove(srcPath, dstPath); err != nil {

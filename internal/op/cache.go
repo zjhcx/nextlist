@@ -1,9 +1,11 @@
 package op
 
 import (
-	"fmt"
 	stdpath "path"
+	"slices"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/cache"
@@ -131,25 +133,39 @@ func ComputeObjETag(obj model.Obj) string {
 	if obj == nil {
 		return ""
 	}
-	hash := ""
+	var buf [40]byte
+	return string(appendObjETag(buf[:0], obj))
+}
+
+func appendObjETag(buf []byte, obj model.Obj) []byte {
+	buf = append(buf, '"')
+	var hash string
 	for _, v := range obj.GetHash().Export() {
 		if v > hash {
 			hash = v
 		}
 	}
-	if len(hash) > 0 {
-		return `"` + hash + `"`
+	if hash != "" {
+		buf = append(buf, hash...)
+	} else {
+		buf = strconv.AppendInt(buf, obj.ModTime().Unix(), 16)
+		buf = append(buf, '-')
+		buf = strconv.AppendInt(buf, obj.GetSize(), 16)
 	}
-	return fmt.Sprintf(`"%x-%x"`, obj.ModTime().Unix(), obj.GetSize())
+	return append(buf, '"')
 }
 
-// ComputeDirETag returns a strong quoted ETag representing a directory listing.
+// ComputeDirETag streams name, UTC timestamp and object ETag in listing order.
 func ComputeDirETag(objs []model.Obj) string {
-	parts := make([]string, 0, len(objs)*3)
+	h := cache.NewETagHash()
+	buf := make([]byte, 0, 256)
 	for _, obj := range objs {
-		parts = append(parts, obj.GetName(), obj.ModTime().UTC().Format("20060102150405"), ComputeObjETag(obj))
+		buf = append(buf[:0], obj.GetName()...)
+		buf = obj.ModTime().UTC().AppendFormat(append(buf, 0), "20060102150405")
+		buf = appendObjETag(append(buf, 0), obj)
+		_, _ = h.Write(append(buf, 0))
 	}
-	return cache.ComputeETag(parts...)
+	return h.ETag()
 }
 
 // GetDirETag returns the cached ETag for a directory listing (fresh or stale).
@@ -179,10 +195,8 @@ func (cm *CacheManager) GetCachedObjectETag(storage driver.Driver, path string) 
 	}
 	dir, name := stdpath.Split(path)
 	if dc, state := cm.dirCache.GetState(Key(storage, dir)); state != cache.CacheMiss && dc != nil {
-		for _, f := range dc.GetSortedObjects(storage) {
-			if f.GetName() == name {
-				return ComputeObjETag(f), true
-			}
+		if f := dc.snapshot(storage).lookup(name); f != nil {
+			return ComputeObjETag(f), true
 		}
 	}
 	return "", false
@@ -204,7 +218,10 @@ func (cm *CacheManager) DeleteDirectoryTree(storage driver.Driver, dirPath strin
 func (cm *CacheManager) deleteDirectoryTree(key string) {
 	cm.objMetaCache.DeletePrefix(key)
 	if dirCache, exists := cm.dirCache.Pop(key); exists {
-		for _, obj := range dirCache.objs {
+		dirCache.mu.RLock()
+		objs := slices.Clone(dirCache.objs)
+		dirCache.mu.RUnlock()
+		for _, obj := range objs {
 			if obj.IsDir() {
 				cm.deleteDirectoryTree(stdpath.Join(key, obj.GetName()))
 			} else {
@@ -320,7 +337,7 @@ func (cm *CacheManager) ClearAll() {
 
 type directoryCache struct {
 	objs   []model.Obj
-	sorted []model.Obj
+	sorted *directorySnapshot
 	etag   string
 	mu     sync.RWMutex
 
@@ -333,27 +350,22 @@ const (
 )
 
 func newDirectoryCache(objs []model.Obj) *directoryCache {
-	sorted := make([]model.Obj, len(objs))
-	copy(sorted, objs)
-	return &directoryCache{
-		objs:   objs,
-		sorted: sorted,
-		etag:   ComputeDirETag(objs),
-	}
+	return &directoryCache{objs: objs, sorted: newDirectorySnapshot(objs), etag: ComputeDirETag(objs)}
 }
 
 // ETag returns the cached ETag for this directory snapshot.
 func (dc *directoryCache) ETag() string {
 	dc.mu.RLock()
 	etag := dc.etag
-	dirty := dc.dirtyFlags != 0
 	dc.mu.RUnlock()
-	if !dirty && etag != "" {
+	if etag != "" {
 		return etag
 	}
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
-	dc.etag = ComputeDirETag(dc.objs)
+	if dc.etag == "" {
+		dc.etag = ComputeDirETag(dc.objs)
+	}
 	return dc.etag
 }
 
@@ -362,7 +374,7 @@ func (dc *directoryCache) RemoveObject(name string) {
 	defer dc.mu.Unlock()
 	for i, obj := range dc.objs {
 		if obj.GetName() == name {
-			dc.objs = append(dc.objs[:i], dc.objs[i+1:]...)
+			dc.objs = slices.Delete(dc.objs, i, i+1)
 			dc.etag = ""
 			dc.dirtyFlags |= dirtyRemove
 			break
@@ -387,26 +399,71 @@ func (dc *directoryCache) UpdateObject(oldName string, newObj model.Obj) {
 	dc.dirtyFlags |= dirtyUpdate
 }
 
+// Published snapshots are immutable. Lookups can build a private index without
+// blocking writers or retaining any entries from the next directory version.
+type directorySnapshot struct {
+	objs    []model.Obj
+	lookups atomic.Uint32
+	once    sync.Once
+	byName  map[string]int
+}
+
+func newDirectorySnapshot(objs []model.Obj) *directorySnapshot {
+	s := &directorySnapshot{objs: make([]model.Obj, len(objs))}
+	copy(s.objs, objs)
+	return s
+}
+
+func (s *directorySnapshot) lookup(name string) model.Obj {
+	// Amortize the map only for large directories with repeated point reads.
+	if len(s.objs) >= 256 && (s.lookups.Load() >= 8 || s.lookups.Add(1) >= 8) {
+		s.once.Do(func() {
+			s.byName = make(map[string]int, len(s.objs))
+			// Reverse insertion preserves the first match for duplicate names.
+			for i := len(s.objs) - 1; i >= 0; i-- {
+				s.byName[s.objs[i].GetName()] = i
+			}
+		})
+		if i, ok := s.byName[name]; ok {
+			return s.objs[i]
+		}
+		return nil
+	}
+	for _, obj := range s.objs {
+		if obj.GetName() == name {
+			return obj
+		}
+	}
+	return nil
+}
+
 func (dc *directoryCache) GetSortedObjects(meta driver.Meta) []model.Obj {
+	return dc.snapshot(meta).objs
+}
+
+func (dc *directoryCache) snapshot(meta driver.Meta) *directorySnapshot {
 	dc.mu.RLock()
 	if dc.dirtyFlags == 0 {
+		s := dc.sorted
 		dc.mu.RUnlock()
-		return dc.sorted
+		return s
 	}
 	dc.mu.RUnlock()
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
+	if dc.dirtyFlags == 0 {
+		return dc.sorted
+	}
 
-	sorted := make([]model.Obj, len(dc.objs))
-	copy(sorted, dc.objs)
-	dc.sorted = sorted
+	s := newDirectorySnapshot(dc.objs)
 	if dc.dirtyFlags&dirtyUpdate != 0 {
 		storage := meta.GetStorage()
 		if meta.Config().LocalSort {
-			model.SortFiles(sorted, storage.OrderBy, storage.OrderDirection)
+			model.SortFiles(s.objs, storage.OrderBy, storage.OrderDirection)
 		}
-		model.ExtractFolder(sorted, storage.ExtractFolder)
+		model.ExtractFolder(s.objs, storage.ExtractFolder)
 	}
+	dc.sorted = s
 	dc.dirtyFlags = 0
-	return sorted
+	return s
 }

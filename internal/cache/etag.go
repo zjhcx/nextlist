@@ -3,18 +3,32 @@ package cache
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"hash"
 	"strings"
 )
 
 // ComputeETag returns a strong quoted ETag computed from the given string parts.
 func ComputeETag(parts ...string) string {
-	h := sha256.New()
+	h := NewETagHash()
 	for _, p := range parts {
 		_, _ = h.Write([]byte(p))
 		_, _ = h.Write([]byte{0})
 	}
-	sum := h.Sum(nil)
-	return `"` + hex.EncodeToString(sum[:12]) + `"`
+	return h.ETag()
+}
+
+// ETagHash accepts the same NUL-terminated fields as ComputeETag, incrementally.
+type ETagHash struct{ hash.Hash }
+
+func NewETagHash() ETagHash { return ETagHash{sha256.New()} }
+
+func (h ETagHash) ETag() string {
+	var digest [sha256.Size]byte
+	sum := h.Sum(digest[:0])
+	var tag [26]byte
+	tag[0], tag[25] = '"', '"'
+	hex.Encode(tag[1:25], sum[:12])
+	return string(tag[:])
 }
 
 // MatchesETag reports whether an If-None-Match header matches etag using

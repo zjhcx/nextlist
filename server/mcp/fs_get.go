@@ -77,22 +77,8 @@ func (s *Server) callFSGet(ctx context.Context, c *app.RequestContext, raw json.
 	}
 
 	parentMeta, _ := op.GetNearestMeta(parentPath)
-	thumb, _ := model.GetThumb(obj)
-	mountDetails, _ := model.GetStorageDetails(obj)
 	return handles.FsGetResp{
-		ObjResp: handles.ObjResp{
-			Name:         obj.GetName(),
-			Size:         obj.GetSize(),
-			IsDir:        obj.IsDir(),
-			Modified:     obj.ModTime(),
-			Created:      obj.CreateTime(),
-			Sign:         common.Sign(obj, parentPath, isEncrypt(meta, reqPath)),
-			Thumb:        thumb,
-			Type:         utils.GetObjType(obj.GetName(), obj.IsDir()),
-			HashInfoStr:  obj.GetHash().String(),
-			HashInfo:     obj.GetHash().Export(),
-			MountDetails: mountDetails,
-		},
+		ObjResp:  fsObjResp(obj, parentPath, isEncrypt(meta, reqPath)),
 		RawURL:   rawURL,
 		Readme:   getReadme(meta, reqPath),
 		Header:   getHeader(meta, reqPath),

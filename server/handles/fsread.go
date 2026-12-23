@@ -228,24 +228,36 @@ func pagination(objs []model.Obj, req *model.PageReq) (int, []model.Obj) {
 	return total, objs[start:end]
 }
 
+func baseObjResp(obj model.Obj) ObjResp {
+	name, isDir := obj.GetName(), obj.IsDir()
+	hash := obj.GetHash()
+	return ObjResp{
+		Name:        name,
+		Size:        obj.GetSize(),
+		IsDir:       isDir,
+		Modified:    obj.ModTime(),
+		Created:     obj.CreateTime(),
+		HashInfoStr: hash.String(),
+		HashInfo:    hash.Export(),
+		Type:        utils.GetObjType(name, isDir),
+	}
+}
+
+func fsObjResp(obj model.Obj, parent string, encrypt bool) ObjResp {
+	resp := baseObjResp(obj)
+	resp.Thumb, _ = model.GetThumb(obj)
+	resp.MountDetails, _ = model.GetStorageDetails(obj)
+	resp.Sign = common.Sign(obj, parent, encrypt)
+	return resp
+}
+
 func toObjsResp(objs []model.Obj, parent string, encrypt bool) []ObjResp {
-	var resp []ObjResp
-	for _, obj := range objs {
-		thumb, _ := model.GetThumb(obj)
-		mountDetails, _ := model.GetStorageDetails(obj)
-		resp = append(resp, ObjResp{
-			Name:         obj.GetName(),
-			Size:         obj.GetSize(),
-			IsDir:        obj.IsDir(),
-			Modified:     obj.ModTime(),
-			Created:      obj.CreateTime(),
-			HashInfoStr:  obj.GetHash().String(),
-			HashInfo:     obj.GetHash().Export(),
-			Sign:         common.Sign(obj, parent, encrypt),
-			Thumb:        thumb,
-			Type:         utils.GetObjType(obj.GetName(), obj.IsDir()),
-			MountDetails: mountDetails,
-		})
+	if len(objs) == 0 {
+		return nil
+	}
+	resp := make([]ObjResp, len(objs))
+	for i, obj := range objs {
+		resp[i] = fsObjResp(obj, parent, encrypt)
 	}
 	return resp
 }
@@ -359,22 +371,8 @@ func FsGet(ctx context.Context, c *app.RequestContext, req *FsGetReq, user *mode
 		}
 	}
 	parentMeta, _ := op.GetNearestMeta(parentPath)
-	thumb, _ := model.GetThumb(obj)
-	mountDetails, _ := model.GetStorageDetails(obj)
 	common.SuccessResp(c, FsGetResp{
-		ObjResp: ObjResp{
-			Name:         obj.GetName(),
-			Size:         obj.GetSize(),
-			IsDir:        obj.IsDir(),
-			Modified:     obj.ModTime(),
-			Created:      obj.CreateTime(),
-			HashInfoStr:  obj.GetHash().String(),
-			HashInfo:     obj.GetHash().Export(),
-			Sign:         common.Sign(obj, parentPath, isEncrypt(meta, reqPath)),
-			Type:         utils.GetObjType(obj.GetName(), obj.IsDir()),
-			Thumb:        thumb,
-			MountDetails: mountDetails,
-		},
+		ObjResp:  fsObjResp(obj, parentPath, isEncrypt(meta, reqPath)),
 		RawURL:   rawURL,
 		Readme:   getReadme(meta, reqPath),
 		Header:   getHeader(meta, reqPath),

@@ -115,7 +115,7 @@ func BatchIndex(ctx context.Context, objs []ObjWithParent) error {
 	if len(objs) == 0 {
 		return nil
 	}
-	var searchNodes []model.SearchNode
+	searchNodes := make([]model.SearchNode, 0, len(objs))
 	for i := range objs {
 		searchNodes = append(searchNodes, model.SearchNode{
 			Parent: objs[i].Parent,
