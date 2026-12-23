@@ -1,15 +1,18 @@
 package server
 
 import (
+	"context"
+
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/OpenListTeam/OpenList/v4/server/mcp"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/route"
 )
 
-func MCP(g *gin.RouterGroup) {
+func MCP(g *route.RouterGroup) {
 	if !conf.Conf.MCP.Enable {
-		g.Any("/mcp", func(c *gin.Context) {
+		g.Any("/mcp", func(ctx context.Context, c *app.RequestContext) {
 			common.ErrorStrResp(c, "MCP server is not enabled", 403)
 		})
 		return

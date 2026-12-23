@@ -1,53 +1,38 @@
 package middlewares
 
 import (
-	"io"
+	"context"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/stream"
-	"github.com/gin-gonic/gin"
+	"github.com/OpenListTeam/OpenList/v4/server/common"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
-func MaxAllowed(n int) gin.HandlerFunc {
+func MaxAllowed(n int) app.HandlerFunc {
 	sem := make(chan struct{}, n)
 	acquire := func() { sem <- struct{}{} }
 	release := func() { <-sem }
-	return func(c *gin.Context) {
+	return func(ctx context.Context, c *app.RequestContext) {
 		acquire()
 		defer release()
-		c.Next()
+		c.Next(ctx)
 	}
 }
 
-func UploadRateLimiter(limiter stream.Limiter) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.Request.Body = &stream.RateLimitReader{
-			Reader:  c.Request.Body,
-			Limiter: limiter,
-			Ctx:     c,
+func UploadRateLimiter(limiter stream.Limiter) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		if limiter != nil {
+			ctx = common.WithUploadLimiter(ctx, limiter)
 		}
-		c.Next()
+		c.Next(ctx)
 	}
 }
 
-type ResponseWriterWrapper struct {
-	gin.ResponseWriter
-	WrapWriter io.Writer
-}
-
-func (w *ResponseWriterWrapper) Write(p []byte) (n int, err error) {
-	return w.WrapWriter.Write(p)
-}
-
-func DownloadRateLimiter(limiter stream.Limiter) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.Writer = &ResponseWriterWrapper{
-			ResponseWriter: c.Writer,
-			WrapWriter: &stream.RateLimitWriter{
-				Writer:  c.Writer,
-				Limiter: limiter,
-				Ctx:     c,
-			},
+func DownloadRateLimiter(limiter stream.Limiter) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		if limiter != nil {
+			ctx = common.WithDownloadLimiter(ctx, limiter)
 		}
-		c.Next()
+		c.Next(ctx)
 	}
 }

@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -14,7 +15,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/pkg/generic"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
 type RecursiveMoveReq struct {
@@ -24,14 +25,14 @@ type RecursiveMoveReq struct {
 }
 
 // FsRecursiveMove recursively moves files (individual item permission checks skipped for performance).
-func FsRecursiveMove(c *gin.Context) {
+func FsRecursiveMove(ctx context.Context, c *app.RequestContext) {
 	var req RecursiveMoveReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
 
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if !user.CanMove() {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
@@ -50,7 +51,7 @@ func FsRecursiveMove(c *gin.Context) {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
 	}
-	common.GinAppendValues(c, conf.MetaKey, srcMeta)
+	ctx = common.ContentWithValues(ctx, conf.MetaKey, srcMeta)
 
 	dstDir, err := user.JoinPath(req.DstDir)
 	if err != nil {
@@ -67,7 +68,7 @@ func FsRecursiveMove(c *gin.Context) {
 		return
 	}
 
-	rootFiles, err := fs.List(c.Request.Context(), srcDir, &fs.ListArgs{})
+	rootFiles, err := fs.List(ctx, srcDir, &fs.ListArgs{})
 	if err != nil {
 		common.ErrorResp(c, err, 500)
 		return
@@ -75,7 +76,7 @@ func FsRecursiveMove(c *gin.Context) {
 
 	var existingFileNames []string
 	if req.ConflictPolicy != OVERWRITE {
-		dstFiles, err := fs.List(c.Request.Context(), dstDir, &fs.ListArgs{})
+		dstFiles, err := fs.List(ctx, dstDir, &fs.ListArgs{})
 		if err != nil {
 			common.ErrorResp(c, err, 500)
 			return
@@ -103,7 +104,7 @@ func FsRecursiveMove(c *gin.Context) {
 		if movingFile.IsDir() {
 			// directory, recursive move
 			subFilePath := movingFileName
-			subFiles, err := fs.List(c.Request.Context(), movingFileName, &fs.ListArgs{Refresh: true})
+			subFiles, err := fs.List(ctx, movingFileName, &fs.ListArgs{Refresh: true})
 			if err != nil {
 				common.ErrorResp(c, err, 500)
 				return
@@ -137,7 +138,7 @@ func FsRecursiveMove(c *gin.Context) {
 	var count = 0
 	for i, fileName := range movingFileNames {
 		// move
-		_, err := fs.Move(c.Request.Context(), fileName, dstDir, len(movingFileNames) > i+1)
+		_, err := fs.Move(ctx, fileName, dstDir, len(movingFileNames) > i+1)
 		if err != nil {
 			common.ErrorResp(c, err, 500)
 			return
@@ -157,13 +158,13 @@ type BatchRenameReq struct {
 }
 
 // FsBatchRename performs batch rename (individual item permission checks skipped for performance).
-func FsBatchRename(c *gin.Context) {
+func FsBatchRename(ctx context.Context, c *app.RequestContext) {
 	var req BatchRenameReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if !user.CanRename() {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
@@ -184,7 +185,7 @@ func FsBatchRename(c *gin.Context) {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
 	}
-	common.GinAppendValues(c, conf.MetaKey, meta)
+	ctx = common.ContentWithValues(ctx, conf.MetaKey, meta)
 	for _, renameObject := range req.RenameObjects {
 		if renameObject.SrcName == "" || renameObject.NewName == "" {
 			continue
@@ -200,7 +201,7 @@ func FsBatchRename(c *gin.Context) {
 			return
 		}
 		filePath := fmt.Sprintf("%s/%s", reqPath, renameObject.SrcName)
-		if err := fs.Rename(c.Request.Context(), filePath, renameObject.NewName); err != nil {
+		if err := fs.Rename(ctx, filePath, renameObject.NewName); err != nil {
 			common.ErrorResp(c, err, 500)
 			return
 		}
@@ -215,13 +216,13 @@ type RegexRenameReq struct {
 }
 
 // FsRegexRename renames files by regex (individual item permission checks skipped for performance).
-func FsRegexRename(c *gin.Context) {
+func FsRegexRename(ctx context.Context, c *app.RequestContext) {
 	var req RegexRenameReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if !user.CanRename() {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
@@ -242,7 +243,7 @@ func FsRegexRename(c *gin.Context) {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
 	}
-	common.GinAppendValues(c, conf.MetaKey, meta)
+	ctx = common.ContentWithValues(ctx, conf.MetaKey, meta)
 
 	srcRegexp, err := regexp.Compile(req.SrcNameRegex)
 	if err != nil {
@@ -250,7 +251,7 @@ func FsRegexRename(c *gin.Context) {
 		return
 	}
 
-	files, err := fs.List(c.Request.Context(), reqPath, &fs.ListArgs{})
+	files, err := fs.List(ctx, reqPath, &fs.ListArgs{})
 	if err != nil {
 		common.ErrorResp(c, err, 500)
 		return
@@ -265,7 +266,7 @@ func FsRegexRename(c *gin.Context) {
 				return
 			}
 			filePath := fmt.Sprintf("%s/%s", reqPath, file.GetName())
-			if err := fs.Rename(c.Request.Context(), filePath, newFileName); err != nil {
+			if err := fs.Rename(ctx, filePath, newFileName); err != nil {
 				common.ErrorResp(c, err, 500)
 				return
 			}

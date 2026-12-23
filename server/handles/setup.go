@@ -1,28 +1,30 @@
 package handles
 
 import (
+	"context"
 	"errors"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 	"gorm.io/gorm"
 )
 
 // InitStatus 返回系统是否已完成初始化（即是否已存在管理员账号）。
 // 前端据此判断是否跳转到安装向导。
-func InitStatus(c *gin.Context) {
+func InitStatus(ctx context.Context, c *app.RequestContext) {
 	if _, err := op.GetAdmin(); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			common.SuccessResp(c, gin.H{"initialized": false})
+			common.SuccessResp(c, hutils.H{"initialized": false})
 			return
 		}
 		common.ErrorResp(c, err, 500, true)
 		return
 	}
-	common.SuccessResp(c, gin.H{"initialized": true})
+	common.SuccessResp(c, hutils.H{"initialized": true})
 }
 
 // InitSetupReq 系统初始化请求体
@@ -34,9 +36,9 @@ type InitSetupReq struct {
 
 // InitSetup 执行系统初始化：创建管理员账号并设置站点名称等初始参数。
 // 仅在系统尚未初始化时允许调用；已初始化则返回错误。
-func InitSetup(c *gin.Context) {
+func InitSetup(ctx context.Context, c *app.RequestContext) {
 	var req InitSetupReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}

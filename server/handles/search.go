@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"path"
 
 	"errors"
@@ -12,7 +13,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/search"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
 type SearchReq struct {
@@ -25,16 +26,16 @@ type SearchResp struct {
 	Type int `json:"type"`
 }
 
-func Search(c *gin.Context) {
+func Search(ctx context.Context, c *app.RequestContext) {
 	var (
 		req SearchReq
 		err error
 	)
-	if err = c.ShouldBind(&req); err != nil {
+	if err = c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	req.Parent, err = user.JoinPath(req.Parent)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
@@ -44,7 +45,7 @@ func Search(c *gin.Context) {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	nodes, total, err := search.SearchFiltered(c, req.SearchReq, func(node model.SearchNode) bool {
+	nodes, total, err := search.SearchFiltered(ctx, req.SearchReq, func(node model.SearchNode) bool {
 		return isSearchNodeAccessible(user, node, req.Password, op.GetNearestMeta)
 	})
 	if err != nil {

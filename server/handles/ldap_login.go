@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"errors"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
@@ -10,13 +11,14 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/OpenListTeam/go-cache"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 	log "github.com/sirupsen/logrus"
 )
 
-func LoginLdap(c *gin.Context) {
+func LoginLdap(ctx context.Context, c *app.RequestContext) {
 	var req LoginReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -75,6 +77,6 @@ func LoginLdap(c *gin.Context) {
 		common.ErrorResp(c, err, 400, true)
 		return
 	}
-	common.SuccessResp(c, gin.H{"token": token})
+	common.SuccessResp(c, hutils.H{"token": token})
 	model.LoginCache.Del(ip)
 }

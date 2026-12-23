@@ -22,7 +22,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/sign"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
 type fsLinkArgs struct {
@@ -49,13 +49,13 @@ type fsLinkResp struct {
 	PartSize      int         `json:"part_size,omitempty"`
 }
 
-func (s *Server) callFSLink(c *gin.Context, raw json.RawMessage) (any, *rpcError) {
+func (s *Server) callFSLink(ctx context.Context, c *app.RequestContext, raw json.RawMessage) (any, *rpcError) {
 	args, mcpErr := parseFSLinkArgs(raw)
 	if mcpErr != nil {
 		return nil, mcpErr
 	}
 
-	user, ok := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user, ok := ctx.Value(conf.UserKey).(*model.User)
 	if !ok || user == nil {
 		return nil, &rpcError{Code: -32603, Message: "missing user context"}
 	}
@@ -76,7 +76,7 @@ func (s *Server) callFSLink(c *gin.Context, raw json.RawMessage) (any, *rpcError
 		return nil, &rpcError{Code: -32003, Message: "password is incorrect or you have no permission"}
 	}
 
-	ctx := context.WithValue(c.Request.Context(), conf.MetaKey, meta)
+	ctx = context.WithValue(ctx, conf.MetaKey, meta)
 	obj, err := fs.Get(ctx, reqPath, &fs.GetArgs{
 		WithStorageDetails: !user.IsGuest() && !setting.GetBool(conf.HideStorageDetails),
 	})
@@ -113,7 +113,7 @@ func parseFSLinkArgs(raw json.RawMessage) (*fsLinkArgs, *rpcError) {
 	return args, nil
 }
 
-func buildFSLinkInfo(ctx context.Context, c *gin.Context, reqPath string, args *fsLinkArgs, obj model.Obj, meta *model.Meta, storage driver.Driver) (*fsLinkResp, error) {
+func buildFSLinkInfo(ctx context.Context, c *app.RequestContext, reqPath string, args *fsLinkArgs, obj model.Obj, meta *model.Meta, storage driver.Driver) (*fsLinkResp, error) {
 	provider, ok := model.GetProvider(obj)
 	if !ok {
 		provider = storage.Config().Name
@@ -142,7 +142,7 @@ func buildFSLinkInfo(ctx context.Context, c *gin.Context, reqPath string, args *
 
 	link, _, err := fs.Link(ctx, reqPath, model.LinkArgs{
 		IP:       c.ClientIP(),
-		Header:   c.Request.Header,
+		Header:   common.CompatHeader(c),
 		Type:     args.Type,
 		Redirect: true,
 	})

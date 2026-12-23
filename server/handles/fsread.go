@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"fmt"
 	stdpath "path"
 	"strings"
@@ -17,7 +18,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/sign"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
 type ListReq struct {
@@ -58,27 +59,27 @@ type FsListResp struct {
 	DirectUploadTools  []string  `json:"direct_upload_tools,omitempty"`
 }
 
-func FsListSplit(c *gin.Context) {
+func FsListSplit(ctx context.Context, c *app.RequestContext) {
 	var req ListReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
 	req.Validate()
 	if strings.HasPrefix(req.Path, "/@s") {
 		req.Path = strings.TrimPrefix(req.Path, "/@s")
-		SharingList(c, &req)
+		SharingList(ctx, c, &req)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if user.IsGuest() && user.Disabled {
 		common.ErrorStrResp(c, "Guest user is disabled, login please", 401)
 		return
 	}
-	FsList(c, &req, user)
+	FsList(ctx, c, &req, user)
 }
 
-func FsList(c *gin.Context, req *ListReq, user *model.User) {
+func FsList(ctx context.Context, c *app.RequestContext, req *ListReq, user *model.User) {
 	reqPath, err := user.JoinPath(req.Path)
 	if err != nil {
 		common.ErrorResp(c, err, 403)
@@ -89,7 +90,7 @@ func FsList(c *gin.Context, req *ListReq, user *model.User) {
 		common.ErrorResp(c, err, 500, true)
 		return
 	}
-	common.GinAppendValues(c, conf.MetaKey, meta)
+	ctx = common.ContentWithValues(ctx, conf.MetaKey, meta)
 	if !common.CanAccess(user, meta, reqPath, req.Password) {
 		common.ErrorStrResp(c, "password is incorrect or you have no permission", 403)
 		return
@@ -99,7 +100,7 @@ func FsList(c *gin.Context, req *ListReq, user *model.User) {
 		common.ErrorStrResp(c, "Refresh without permission", 403)
 		return
 	}
-	objs, err := fs.List(c.Request.Context(), reqPath, &fs.ListArgs{
+	objs, err := fs.List(ctx, reqPath, &fs.ListArgs{
 		Refresh:            req.Refresh,
 		WithStorageDetails: !user.IsGuest() && !setting.GetBool(conf.HideStorageDetails),
 	})
@@ -128,13 +129,13 @@ func FsList(c *gin.Context, req *ListReq, user *model.User) {
 	})
 }
 
-func FsDirs(c *gin.Context) {
+func FsDirs(ctx context.Context, c *app.RequestContext) {
 	var req DirReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	reqPath := req.Path
 	if req.ForceRoot {
 		if !user.IsAdmin() {
@@ -154,12 +155,12 @@ func FsDirs(c *gin.Context) {
 		common.ErrorResp(c, err, 500, true)
 		return
 	}
-	common.GinAppendValues(c, conf.MetaKey, meta)
+	ctx = common.ContentWithValues(ctx, conf.MetaKey, meta)
 	if !common.CanAccess(user, meta, reqPath, req.Password) {
 		common.ErrorStrResp(c, "password is incorrect or you have no permission", 403)
 		return
 	}
-	objs, err := fs.List(c.Request.Context(), reqPath, &fs.ListArgs{})
+	objs, err := fs.List(ctx, reqPath, &fs.ListArgs{})
 	if err != nil {
 		common.ErrorResp(c, err, 500)
 		return
@@ -263,26 +264,26 @@ type FsGetResp struct {
 	Related  []ObjResp `json:"related"`
 }
 
-func FsGetSplit(c *gin.Context) {
+func FsGetSplit(ctx context.Context, c *app.RequestContext) {
 	var req FsGetReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
 	if strings.HasPrefix(req.Path, "/@s") {
 		req.Path = strings.TrimPrefix(req.Path, "/@s")
-		SharingGet(c, &req)
+		SharingGet(ctx, c, &req)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if user.IsGuest() && user.Disabled {
 		common.ErrorStrResp(c, "Guest user is disabled, login please", 401)
 		return
 	}
-	FsGet(c, &req, user)
+	FsGet(ctx, c, &req, user)
 }
 
-func FsGet(c *gin.Context, req *FsGetReq, user *model.User) {
+func FsGet(ctx context.Context, c *app.RequestContext, req *FsGetReq, user *model.User) {
 	reqPath, err := user.JoinPath(req.Path)
 	if err != nil {
 		common.ErrorResp(c, err, 403)
@@ -293,12 +294,12 @@ func FsGet(c *gin.Context, req *FsGetReq, user *model.User) {
 		common.ErrorResp(c, err, 500, true)
 		return
 	}
-	common.GinAppendValues(c, conf.MetaKey, meta)
+	ctx = common.ContentWithValues(ctx, conf.MetaKey, meta)
 	if !common.CanAccess(user, meta, reqPath, req.Password) {
 		common.ErrorStrResp(c, "password is incorrect or you have no permission", 403)
 		return
 	}
-	obj, err := fs.Get(c.Request.Context(), reqPath, &fs.GetArgs{
+	obj, err := fs.Get(ctx, reqPath, &fs.GetArgs{
 		WithStorageDetails: !user.IsGuest() && !setting.GetBool(conf.HideStorageDetails),
 	})
 	if err != nil {
@@ -325,7 +326,7 @@ func FsGet(c *gin.Context, req *FsGetReq, user *model.User) {
 					query = "?sign=" + sign.Sign(reqPath)
 				}
 				rawURL = fmt.Sprintf("%s/p%s%s",
-					common.GetApiUrl(c),
+					common.GetApiUrl(ctx),
 					utils.EncodePath(reqPath, true),
 					query)
 			}
@@ -335,9 +336,9 @@ func FsGet(c *gin.Context, req *FsGetReq, user *model.User) {
 				rawURL = url
 			} else {
 				// if storage is not proxy, use raw url by fs.Link
-				link, _, err := fs.Link(c.Request.Context(), reqPath, model.LinkArgs{
+				link, _, err := fs.Link(ctx, reqPath, model.LinkArgs{
 					IP:       c.ClientIP(),
-					Header:   c.Request.Header,
+					Header:   common.CompatHeader(c),
 					Redirect: true,
 				})
 				if err != nil {
@@ -352,7 +353,7 @@ func FsGet(c *gin.Context, req *FsGetReq, user *model.User) {
 	parentPath := stdpath.Dir(reqPath)
 	var related []model.Obj
 	if !obj.IsDir() && utils.GetFileType(obj.GetName()) == conf.VIDEO {
-		sameLevelFiles, err := fs.List(c.Request.Context(), parentPath, &fs.ListArgs{})
+		sameLevelFiles, err := fs.List(ctx, parentPath, &fs.ListArgs{})
 		if err == nil {
 			related = filterRelated(sameLevelFiles, obj)
 		}
@@ -401,13 +402,13 @@ type FsOtherReq struct {
 	Password string `json:"password" form:"password"`
 }
 
-func FsOther(c *gin.Context) {
+func FsOther(ctx context.Context, c *app.RequestContext) {
 	var req FsOtherReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	var err error
 	req.Path, err = user.JoinPath(req.Path)
 	if err != nil {
@@ -419,12 +420,12 @@ func FsOther(c *gin.Context) {
 		common.ErrorResp(c, err, 500)
 		return
 	}
-	common.GinAppendValues(c, conf.MetaKey, meta)
+	ctx = common.ContentWithValues(ctx, conf.MetaKey, meta)
 	if !common.CanAccess(user, meta, req.Path, req.Password) {
 		common.ErrorStrResp(c, "password is incorrect or you have no permission", 403)
 		return
 	}
-	res, err := fs.Other(c.Request.Context(), req.FsOtherArgs)
+	res, err := fs.Other(ctx, req.FsOtherArgs)
 	if err != nil {
 		common.ErrorResp(c, err, 500)
 		return

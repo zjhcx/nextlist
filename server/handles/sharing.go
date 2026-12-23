@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"fmt"
 	stdpath "path"
 	"regexp"
@@ -17,29 +18,29 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/sharing"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/pkg/errors"
 	log "github.com/sirupsen/logrus"
 )
 
-func SharingGet(c *gin.Context, req *FsGetReq) {
+func SharingGet(ctx context.Context, c *app.RequestContext, req *FsGetReq) {
 	sid, path, _ := strings.Cut(strings.TrimPrefix(req.Path, "/"), "/")
 	if sid == "" {
 		common.ErrorStrResp(c, "invalid share id", 400)
 		return
 	}
-	s, obj, err := sharing.Get(c.Request.Context(), sid, path, model.SharingListArgs{
+	s, obj, err := sharing.Get(ctx, sid, path, model.SharingListArgs{
 		Refresh:  false,
 		Pwd:      req.Password,
 		ClientIP: c.ClientIP(),
 	})
-	if dealError(c, err) {
+	if dealError(ctx, c, err) {
 		return
 	}
 	url := ""
 	if !obj.IsDir() {
 		fakePath := fmt.Sprintf("/%s/%s", sid, path)
-		url = fmt.Sprintf("%s/sd%s", common.GetApiUrl(c), utils.EncodePath(fakePath, true))
+		url = fmt.Sprintf("%s/sd%s", common.GetApiUrl(ctx), utils.EncodePath(fakePath, true))
 		if s.Pwd != "" {
 			url += "?pwd=" + s.Pwd
 		}
@@ -66,18 +67,18 @@ func SharingGet(c *gin.Context, req *FsGetReq) {
 	})
 }
 
-func SharingList(c *gin.Context, req *ListReq) {
+func SharingList(ctx context.Context, c *app.RequestContext, req *ListReq) {
 	sid, path, _ := strings.Cut(strings.TrimPrefix(req.Path, "/"), "/")
 	if sid == "" {
 		common.ErrorStrResp(c, "invalid share id", 400)
 		return
 	}
-	s, objs, err := sharing.List(c.Request.Context(), sid, path, model.SharingListArgs{
+	s, objs, err := sharing.List(ctx, sid, path, model.SharingListArgs{
 		Refresh:  req.Refresh,
 		Pwd:      req.Password,
 		ClientIP: c.ClientIP(),
 	})
-	if dealError(c, err) {
+	if dealError(ctx, c, err) {
 		return
 	}
 	total, objs := pagination(objs, &req.PageReq)
@@ -105,7 +106,7 @@ func SharingList(c *gin.Context, req *ListReq) {
 	})
 }
 
-func SharingArchiveMeta(c *gin.Context, req *ArchiveMetaReq) {
+func SharingArchiveMeta(ctx context.Context, c *app.RequestContext, req *ArchiveMetaReq) {
 	if !setting.GetBool(conf.ShareArchivePreview) {
 		common.ErrorStrResp(c, "sharing archives previewing is not allowed", 403)
 		return
@@ -117,12 +118,12 @@ func SharingArchiveMeta(c *gin.Context, req *ArchiveMetaReq) {
 	}
 	archiveArgs := model.ArchiveArgs{
 		LinkArgs: model.LinkArgs{
-			Header: c.Request.Header,
+			Header: common.CompatHeader(c),
 			Type:   c.Query("type"),
 		},
 		Password: req.ArchivePass,
 	}
-	s, ret, err := sharing.ArchiveMeta(c.Request.Context(), sid, path, model.SharingArchiveMetaArgs{
+	s, ret, err := sharing.ArchiveMeta(ctx, sid, path, model.SharingArchiveMetaArgs{
 		ArchiveMetaArgs: model.ArchiveMetaArgs{
 			ArchiveArgs: archiveArgs,
 			Refresh:     req.Refresh,
@@ -130,11 +131,11 @@ func SharingArchiveMeta(c *gin.Context, req *ArchiveMetaReq) {
 		Pwd:      req.Password,
 		ClientIP: c.ClientIP(),
 	})
-	if dealError(c, err) {
+	if dealError(ctx, c, err) {
 		return
 	}
 	fakePath := fmt.Sprintf("/%s/%s", sid, path)
-	url := fmt.Sprintf("%s/sad%s", common.GetApiUrl(c), utils.EncodePath(fakePath, true))
+	url := fmt.Sprintf("%s/sad%s", common.GetApiUrl(ctx), utils.EncodePath(fakePath, true))
 	if s.Pwd != "" {
 		url += "?pwd=" + s.Pwd
 	}
@@ -148,7 +149,7 @@ func SharingArchiveMeta(c *gin.Context, req *ArchiveMetaReq) {
 	})
 }
 
-func SharingArchiveList(c *gin.Context, req *ArchiveListReq) {
+func SharingArchiveList(ctx context.Context, c *app.RequestContext, req *ArchiveListReq) {
 	if !setting.GetBool(conf.ShareArchivePreview) {
 		common.ErrorStrResp(c, "sharing archives previewing is not allowed", 403)
 		return
@@ -161,14 +162,14 @@ func SharingArchiveList(c *gin.Context, req *ArchiveListReq) {
 	innerArgs := model.ArchiveInnerArgs{
 		ArchiveArgs: model.ArchiveArgs{
 			LinkArgs: model.LinkArgs{
-				Header: c.Request.Header,
+				Header: common.CompatHeader(c),
 				Type:   c.Query("type"),
 			},
 			Password: req.ArchivePass,
 		},
 		InnerPath: utils.FixAndCleanPath(req.InnerPath),
 	}
-	_, objs, err := sharing.ArchiveList(c.Request.Context(), sid, path, model.SharingArchiveListArgs{
+	_, objs, err := sharing.ArchiveList(ctx, sid, path, model.SharingArchiveListArgs{
 		ArchiveListArgs: model.ArchiveListArgs{
 			ArchiveInnerArgs: innerArgs,
 			Refresh:          req.Refresh,
@@ -176,7 +177,7 @@ func SharingArchiveList(c *gin.Context, req *ArchiveListReq) {
 		Pwd:      req.Password,
 		ClientIP: c.ClientIP(),
 	})
-	if dealError(c, err) {
+	if dealError(ctx, c, err) {
 		return
 	}
 	total, objs := pagination(objs, &req.PageReq)
@@ -189,9 +190,9 @@ func SharingArchiveList(c *gin.Context, req *ArchiveListReq) {
 	})
 }
 
-func SharingDown(c *gin.Context) {
-	sid := c.Request.Context().Value(conf.SharingIDKey).(string)
-	path := c.Request.Context().Value(conf.PathKey).(string)
+func SharingDown(ctx context.Context, c *app.RequestContext) {
+	sid := ctx.Value(conf.SharingIDKey).(string)
+	path := ctx.Value(conf.PathKey).(string)
 	path = utils.FixAndCleanPath(path)
 	pwd := c.Query("pwd")
 	s, err := op.GetSharingById(sid)
@@ -202,7 +203,7 @@ func SharingDown(c *gin.Context) {
 			err = op.AccessSharing(c.ClientIP(), pwd, s)
 		}
 	}
-	if dealErrorPage(c, err) {
+	if dealErrorPage(ctx, c, err) {
 		return
 	}
 	unwrapPath, err := op.GetSharingUnwrapPath(s, path)
@@ -219,15 +220,18 @@ func SharingDown(c *gin.Context) {
 	if setting.GetBool(conf.ShareForceProxy) || common.ShouldProxy(storage, stdpath.Base(actualPath)) {
 		if _, ok := c.GetQuery("d"); !ok {
 			if url := common.GenerateDownProxyURL(storage.GetStorage(), unwrapPath); url != "" {
-				if shouldCountDownload(c.Request) {
-					db.RecordDownload(1, 0)
+				if string(c.Request.Method()) == "GET" {
+					rangeHeader := strings.TrimSpace(string(c.GetHeader("Range")))
+					if rangeHeader == "" || strings.HasPrefix(rangeHeader, "bytes=0-") {
+						db.RecordDownload(1, 0)
+					}
 				}
-				c.Redirect(302, url)
+				c.Redirect(302, []byte(url))
 				return
 			}
 		}
-		link, obj, err := op.Link(c.Request.Context(), storage, actualPath, model.LinkArgs{
-			Header: c.Request.Header,
+		link, obj, err := op.Link(ctx, storage, actualPath, model.LinkArgs{
+			Header: common.CompatHeader(c),
 			Type:   c.Query("type"),
 		})
 		if err != nil {
@@ -235,11 +239,11 @@ func SharingDown(c *gin.Context) {
 			common.ErrorPage(c, errors.New("failed get sharing link"), 500)
 			return
 		}
-		proxy(c, link, obj, storage.GetStorage().ProxyRange)
+		proxy(ctx, c, link, obj, storage.GetStorage().ProxyRange)
 	} else {
-		link, _, err := op.Link(c.Request.Context(), storage, actualPath, model.LinkArgs{
+		link, _, err := op.Link(ctx, storage, actualPath, model.LinkArgs{
 			IP:       c.ClientIP(),
-			Header:   c.Request.Header,
+			Header:   common.CompatHeader(c),
 			Type:     c.Query("type"),
 			Redirect: true,
 		})
@@ -252,13 +256,13 @@ func SharingDown(c *gin.Context) {
 	}
 }
 
-func SharingArchiveExtract(c *gin.Context) {
+func SharingArchiveExtract(ctx context.Context, c *app.RequestContext) {
 	if !setting.GetBool(conf.ShareArchivePreview) {
 		common.ErrorPage(c, errors.New("sharing archives previewing is not allowed"), 403)
 		return
 	}
-	sid := c.Request.Context().Value(conf.SharingIDKey).(string)
-	path := c.Request.Context().Value(conf.PathKey).(string)
+	sid := ctx.Value(conf.SharingIDKey).(string)
+	path := ctx.Value(conf.PathKey).(string)
 	path = utils.FixAndCleanPath(path)
 	pwd := c.Query("pwd")
 	innerPath := utils.FixAndCleanPath(c.Query("inner"))
@@ -271,7 +275,7 @@ func SharingArchiveExtract(c *gin.Context) {
 			err = op.AccessSharing(c.ClientIP(), pwd, s)
 		}
 	}
-	if dealErrorPage(c, err) {
+	if dealErrorPage(ctx, c, err) {
 		return
 	}
 	unwrapPath, err := op.GetSharingUnwrapPath(s, path)
@@ -280,13 +284,13 @@ func SharingArchiveExtract(c *gin.Context) {
 		return
 	}
 	storage, actualPath, err := op.GetStorageAndActualPath(unwrapPath)
-	if dealErrorPage(c, err) {
+	if dealErrorPage(ctx, c, err) {
 		return
 	}
 	args := model.ArchiveInnerArgs{
 		ArchiveArgs: model.ArchiveArgs{
 			LinkArgs: model.LinkArgs{
-				Header: c.Request.Header,
+				Header: common.CompatHeader(c),
 				Type:   c.Query("type"),
 			},
 			Password: archivePass,
@@ -295,30 +299,30 @@ func SharingArchiveExtract(c *gin.Context) {
 	}
 	if _, ok := storage.(driver.ArchiveReader); ok {
 		if setting.GetBool(conf.ShareForceProxy) || common.ShouldProxy(storage, stdpath.Base(actualPath)) {
-			link, obj, err := op.DriverExtract(c.Request.Context(), storage, actualPath, args)
-			if dealErrorPage(c, err) {
+			link, obj, err := op.DriverExtract(ctx, storage, actualPath, args)
+			if dealErrorPage(ctx, c, err) {
 				return
 			}
-			proxy(c, link, obj, storage.GetStorage().ProxyRange)
+			proxy(ctx, c, link, obj, storage.GetStorage().ProxyRange)
 		} else {
 			args.Redirect = true
-			link, _, err := op.DriverExtract(c.Request.Context(), storage, actualPath, args)
-			if dealErrorPage(c, err) {
+			link, _, err := op.DriverExtract(ctx, storage, actualPath, args)
+			if dealErrorPage(ctx, c, err) {
 				return
 			}
 			redirect(c, link)
 		}
 	} else {
-		rc, size, err := op.InternalExtract(c.Request.Context(), storage, actualPath, args)
-		if dealErrorPage(c, err) {
+		rc, size, err := op.InternalExtract(ctx, storage, actualPath, args)
+		if dealErrorPage(ctx, c, err) {
 			return
 		}
 		fileName := stdpath.Base(innerPath)
-		proxyInternalExtract(c, rc, size, fileName)
+		proxyInternalExtract(ctx, c, rc, size, fileName)
 	}
 }
 
-func dealError(c *gin.Context, err error) bool {
+func dealError(ctx context.Context, c *app.RequestContext, err error) bool {
 	if err == nil {
 		return false
 	} else if errors.Is(err, errs.SharingNotFound) {
@@ -335,7 +339,7 @@ func dealError(c *gin.Context, err error) bool {
 	return true
 }
 
-func dealErrorPage(c *gin.Context, err error) bool {
+func dealErrorPage(ctx context.Context, c *app.RequestContext, err error) bool {
 	if err == nil {
 		return false
 	} else if errors.Is(err, errs.SharingNotFound) {
@@ -358,9 +362,9 @@ type SharingResp struct {
 	CreatorRole int    `json:"creator_role"`
 }
 
-func GetSharing(c *gin.Context) {
+func GetSharing(ctx context.Context, c *app.RequestContext) {
 	sid := c.Query("id")
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	s, err := op.GetSharingById(sid)
 	if err != nil || (!user.IsAdmin() && s.Creator.ID != user.ID) {
 		common.ErrorStrResp(c, "sharing not found", 404)
@@ -373,14 +377,14 @@ func GetSharing(c *gin.Context) {
 	})
 }
 
-func ListSharings(c *gin.Context) {
+func ListSharings(ctx context.Context, c *app.RequestContext) {
 	var req model.PageReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
 	req.Validate()
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	var sharings []model.Sharing
 	var total int64
 	var err error
@@ -433,9 +437,9 @@ func validateSharingID(id string) error {
 	return nil
 }
 
-func UpdateSharing(c *gin.Context) {
+func UpdateSharing(ctx context.Context, c *app.RequestContext) {
 	var req UpdateSharingReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -445,7 +449,7 @@ func UpdateSharing(c *gin.Context) {
 	}
 	var user *model.User
 	var err error
-	reqUser := c.Request.Context().Value(conf.UserKey).(*model.User)
+	reqUser := ctx.Value(conf.UserKey).(*model.User)
 	if reqUser.IsAdmin() && req.CreatorName != "" {
 		user, err = op.GetUserByName(req.CreatorName)
 		if err != nil {
@@ -511,10 +515,10 @@ func UpdateSharing(c *gin.Context) {
 	}
 }
 
-func CreateSharing(c *gin.Context) {
+func CreateSharing(ctx context.Context, c *app.RequestContext) {
 	var req UpdateSharingReq
 	var err error
-	if err = c.ShouldBind(&req); err != nil {
+	if err = c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -529,7 +533,7 @@ func CreateSharing(c *gin.Context) {
 		}
 	}
 	var user *model.User
-	reqUser := c.Request.Context().Value(conf.UserKey).(*model.User)
+	reqUser := ctx.Value(conf.UserKey).(*model.User)
 	if reqUser.IsAdmin() && req.CreatorName != "" {
 		user, err = op.GetUserByName(req.CreatorName)
 		if err != nil {
@@ -580,9 +584,9 @@ func CreateSharing(c *gin.Context) {
 	}
 }
 
-func DeleteSharing(c *gin.Context) {
+func DeleteSharing(ctx context.Context, c *app.RequestContext) {
 	sid := c.Query("id")
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	s, err := op.GetSharingById(sid)
 	if err != nil || (!user.IsAdmin() && s.CreatorId != user.ID) {
 		common.ErrorResp(c, err, 404)
@@ -595,10 +599,10 @@ func DeleteSharing(c *gin.Context) {
 	}
 }
 
-func SetEnableSharing(disable bool) func(ctx *gin.Context) {
-	return func(c *gin.Context) {
+func SetEnableSharing(disable bool) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
 		sid := c.Query("id")
-		user := c.Request.Context().Value(conf.UserKey).(*model.User)
+		user := ctx.Value(conf.UserKey).(*model.User)
 		s, err := op.GetSharingById(sid)
 		if err != nil || (!user.IsAdmin() && s.CreatorId != user.ID) {
 			common.ErrorStrResp(c, "sharing not found", 404)

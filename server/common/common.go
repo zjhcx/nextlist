@@ -9,7 +9,7 @@ import (
 
 	"github.com/OpenListTeam/OpenList/v4/cmd/flags"
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -24,28 +24,14 @@ func hidePrivacy(msg string) string {
 
 // ErrorResp is used to return error response
 // @param l: if true, log error
-func ErrorResp(c *gin.Context, err error, code int, l ...bool) {
+func ErrorResp(c *app.RequestContext, err error, code int, l ...bool) {
 	ErrorWithDataResp(c, err, code, nil, l...)
-	//if len(l) > 0 && l[0] {
-	//	if flags.Debug || flags.Dev {
-	//		log.Errorf("%+v", err)
-	//	} else {
-	//		log.Errorf("%v", err)
-	//	}
-	//}
-	//c.JSON(200, Resp[interface{}]{
-	//	Code:    code,
-	//	Message: hidePrivacy(err.Error()),
-	//	Data:    nil,
-	//})
-	//c.Abort()
 }
 
 // ErrorPage is used to return error page HTML.
 // It also returns standard HTTP status code.
 // @param l: if true, log error
-func ErrorPage(c *gin.Context, err error, code int, l ...bool) {
-
+func ErrorPage(c *app.RequestContext, err error, code int, l ...bool) {
 	if len(l) > 0 && l[0] {
 		if flags.Debug || flags.Dev {
 			log.Errorf("%+v", err)
@@ -56,7 +42,7 @@ func ErrorPage(c *gin.Context, err error, code int, l ...bool) {
 
 	codes := fmt.Sprintf("%d %s", code, http.StatusText(code))
 
-	html := fmt.Sprintf(`<!DOCTYPE html>
+	htmlBody := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="en">
 	<head>
 		<meta charset="utf-8" />
@@ -72,11 +58,11 @@ func ErrorPage(c *gin.Context, err error, code int, l ...bool) {
 	</body>
 </html>`,
 		codes, codes, html.EscapeString(hidePrivacy(err.Error())))
-	c.Data(code, "text/html; charset=utf-8", []byte(html))
+	c.Data(code, "text/html; charset=utf-8", []byte(htmlBody))
 	c.Abort()
 }
 
-func ErrorWithDataResp(c *gin.Context, err error, code int, data interface{}, l ...bool) {
+func ErrorWithDataResp(c *app.RequestContext, err error, code int, data interface{}, l ...bool) {
 	if len(l) > 0 && l[0] {
 		if flags.Debug || flags.Dev {
 			log.Errorf("%+v", err)
@@ -92,7 +78,7 @@ func ErrorWithDataResp(c *gin.Context, err error, code int, data interface{}, l 
 	c.Abort()
 }
 
-func ErrorStrResp(c *gin.Context, str string, code int, l ...bool) {
+func ErrorStrResp(c *app.RequestContext, str string, code int, l ...bool) {
 	if len(l) != 0 && l[0] {
 		log.Error(str)
 	}
@@ -104,11 +90,11 @@ func ErrorStrResp(c *gin.Context, str string, code int, l ...bool) {
 	c.Abort()
 }
 
-func SuccessResp(c *gin.Context, data ...interface{}) {
+func SuccessResp(c *app.RequestContext, data ...interface{}) {
 	SuccessWithMsgResp(c, "success", data...)
 }
 
-func SuccessWithMsgResp(c *gin.Context, msg string, data ...interface{}) {
+func SuccessWithMsgResp(c *app.RequestContext, msg string, data ...interface{}) {
 	var respData interface{}
 	if len(data) > 0 {
 		respData = data[0]
@@ -126,23 +112,6 @@ func Pluralize(count int, singular, plural string) string {
 		return singular
 	}
 	return plural
-}
-
-type requestContext struct {
-	context.Context
-}
-
-// GinAppendValues 向当前请求上下文追加键值，提供类似 gin.Context Set/Get 的可变语义。
-// 同一请求内，已持有的上下文引用会同步看到后续更新。
-func GinAppendValues(c *gin.Context, keyAndValue ...any) {
-	ctx := c.Request.Context()
-	if r, ok := ctx.(*requestContext); ok {
-		r.Context = ContentWithValues(r.Context, keyAndValue...)
-		return
-	}
-	c.Request = c.Request.WithContext(
-		&requestContext{ContentWithValues(ctx, keyAndValue...)},
-	)
 }
 
 func ContentWithValues(ctx context.Context, keyAndValue ...any) context.Context {

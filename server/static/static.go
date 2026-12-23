@@ -1,6 +1,7 @@
 package static
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,17 +11,19 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sync"
-
-	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"strings"
+	"sync"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
+	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/public"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/common/adaptor"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
+	"github.com/cloudwego/hertz/pkg/route"
 )
 
 type ManifestIcon struct {
@@ -63,7 +66,6 @@ func replaceStrings(content string, replacements map[string]string) string {
 
 func initIndex(siteConfig SiteConfig) {
 	utils.Log.Debug("Initializing index.html...")
-	// dist_dir is empty and cdn is not empty, and web_version is empty or beta or dev or rolling
 	if conf.Conf.DistDir == "" && conf.Conf.Cdn != "" && (conf.WebVersion == "" || conf.WebVersion == "beta" || conf.WebVersion == "dev" || conf.WebVersion == "rolling") {
 		utils.Log.Infof("Fetching index.html from CDN: %s/index.html...", siteConfig.Cdn)
 		resp, err := base.RestyClient.R().
@@ -97,7 +99,6 @@ func initIndex(siteConfig SiteConfig) {
 		utils.Log.Debug("Successfully read index.html from static files system")
 	}
 	utils.Log.Debug("Replacing placeholders in index.html...")
-	// Construct the correct manifest path based on basePath
 	manifestPath := "/manifest.json"
 	if siteConfig.BasePath != "/" {
 		manifestPath = siteConfig.BasePath + "/manifest.json"
@@ -123,14 +124,12 @@ func UpdateIndex() {
 	customizeHead := setting.GetStr(conf.CustomizeHead)
 	customizeBody := setting.GetStr(conf.CustomizeBody)
 	mainColor := setting.GetStr(conf.MainColor)
-	utils.Log.Debug("Applying replacements for default pages...")
 	replaceMap1 := map[string]string{
 		"https://res.oplist.org/logo/logo.svg": favicon,
 		"https://res.oplist.org/logo/logo.png": logo,
 		"Loading...":                           title,
 		"main_color: undefined":                fmt.Sprintf("main_color: '%s'", mainColor),
 	}
-	// json.Marshal escapes HTML characters, including script closing tags.
 	publicSettings, err := op.GetPublicSettingItems()
 	if err != nil {
 		utils.Log.Errorf("Failed to load public settings for index: %v", err)
@@ -147,7 +146,6 @@ func UpdateIndex() {
 	}
 	injected := strings.Replace(conf.RawIndexHtml, "</head>", "<script>window.OPENLIST_SETTINGS="+string(payload)+";</script></head>", 1)
 	conf.ManageHtml = replaceStrings(injected, replaceMap1)
-	utils.Log.Debug("Applying replacements for manage pages...")
 	replaceMap2 := map[string]string{
 		"<!-- customize head -->": customizeHead,
 		"<!-- customize body -->": customizeBody,
@@ -161,7 +159,6 @@ func UpdateIndex() {
 	utils.Log.Debug("Index.html update completed")
 }
 
-// cacheHTML publishes complete files atomically; requests use the in-memory copy.
 func cacheHTML(name, content string) error {
 	dir := filepath.Join(conf.DataDir, "cache", "web")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -195,45 +192,33 @@ func manifestIcon(src string) ManifestIcon {
 	return icon
 }
 
-func ManifestJSON(c *gin.Context) {
-	// Get site configuration to ensure consistent base path handling
+func ManifestJSON(ctx context.Context, c *app.RequestContext) {
 	siteConfig := getSiteConfig()
-
-	// Get site title from settings
 	siteTitle := setting.GetStr(conf.SiteTitle)
-
-	// Get logo from settings, use the first line (light theme logo)
 	logoSetting := setting.GetStr(conf.Logo)
 	logoUrl := strings.Split(logoSetting, "\n")[0]
-
-	// Use base path from site config for consistency
 	basePath := siteConfig.BasePath
-
-	// Determine scope and start_url
-	// PWA scope and start_url should always point to our application's base path
-	// regardless of whether static resources come from CDN or local server
-	scope := basePath
-	startURL := basePath
 
 	manifest := Manifest{
 		Display:  "standalone",
-		Scope:    scope,
-		StartURL: startURL,
+		Scope:    basePath,
+		StartURL: basePath,
 		Name:     siteTitle,
 		Icons:    []ManifestIcon{manifestIcon(logoUrl)},
 	}
 
 	c.Header("Content-Type", "application/json")
-	c.Header("Cache-Control", "public, max-age=3600") // cache for 1 hour
-
-	if err := json.NewEncoder(c.Writer).Encode(manifest); err != nil {
+	c.Header("Cache-Control", "public, max-age=3600")
+	data, err := json.Marshal(manifest)
+	if err != nil {
 		utils.Log.Errorf("Failed to encode manifest.json: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate manifest"})
+		c.JSON(http.StatusInternalServerError, hutils.H{"error": "Failed to generate manifest"})
 		return
 	}
+	c.Data(http.StatusOK, "application/json", data)
 }
 
-func Static(r *gin.RouterGroup, noRoute func(handlers ...gin.HandlerFunc)) {
+func Static(r *route.RouterGroup, noRoute func(handlers ...app.HandlerFunc)) {
 	utils.Log.Debug("Setting up static routes...")
 	siteConfig := getSiteConfig()
 	initStatic()
@@ -242,34 +227,34 @@ func Static(r *gin.RouterGroup, noRoute func(handlers ...gin.HandlerFunc)) {
 
 	if conf.Conf.Cdn == "" {
 		utils.Log.Debug("Setting up static file serving...")
-		r.Use(func(c *gin.Context) {
-			for _, folder := range folders {
-				if strings.HasPrefix(c.Request.RequestURI, fmt.Sprintf("/%s/", folder)) {
-					c.Header("Cache-Control", "public, max-age=15552000")
-				}
-			}
-		})
 		for _, folder := range folders {
 			sub, err := fs.Sub(static, folder)
 			if err != nil {
 				utils.Log.Fatalf("can't find folder: %s", folder)
 			}
 			utils.Log.Debugf("Setting up route for folder: %s", folder)
-			r.StaticFS(fmt.Sprintf("/%s/", folder), http.FS(sub))
+			prefix := fmt.Sprintf("/%s/", folder)
+			h := adaptor.HertzHandler(http.StripPrefix(prefix, http.FileServer(http.FS(sub))))
+			fsHandler := func(ctx context.Context, c *app.RequestContext) {
+				c.Header("Cache-Control", "public, max-age=15552000")
+				h(ctx, c)
+			}
+			r.GET(fmt.Sprintf("/%s/*filepath", folder), fsHandler)
+			r.HEAD(fmt.Sprintf("/%s/*filepath", folder), fsHandler)
 		}
 	} else {
-		// Ensure static file redirected to CDN
 		for _, folder := range folders {
-			r.GET(fmt.Sprintf("/%s/*filepath", folder), func(c *gin.Context) {
-				filepath := c.Param("filepath")
-				c.Redirect(http.StatusFound, fmt.Sprintf("%s/%s%s", siteConfig.Cdn, folder, filepath))
+			r.GET(fmt.Sprintf("/%s/*filepath", folder), func(ctx context.Context, c *app.RequestContext) {
+				fp := c.Param("filepath")
+				c.Redirect(http.StatusFound, []byte(fmt.Sprintf("%s/%s%s", siteConfig.Cdn, folder, fp)))
 			})
 		}
 	}
 
 	utils.Log.Debug("Setting up catch-all route...")
-	noRoute(func(c *gin.Context) {
-		if c.Request.Method != "GET" && c.Request.Method != "POST" {
+	noRoute(func(ctx context.Context, c *app.RequestContext) {
+		method := string(c.Request.Method())
+		if method != "GET" && method != "POST" {
 			c.Status(405)
 			return
 		}
@@ -277,12 +262,10 @@ func Static(r *gin.RouterGroup, noRoute func(handlers ...gin.HandlerFunc)) {
 		c.Status(200)
 		indexUpdateMu.RLock()
 		defer indexUpdateMu.RUnlock()
-		if strings.HasPrefix(c.Request.URL.Path, "/@manage") {
-			_, _ = c.Writer.WriteString(conf.ManageHtml)
+		if strings.HasPrefix(string(c.URI().Path()), "/@manage") {
+			c.SetBodyString(conf.ManageHtml)
 		} else {
-			_, _ = c.Writer.WriteString(conf.IndexHtml)
+			c.SetBodyString(conf.IndexHtml)
 		}
-		c.Writer.Flush()
-		c.Writer.WriteHeaderNow()
 	})
 }

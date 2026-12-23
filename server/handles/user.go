@@ -1,18 +1,19 @@
 package handles
 
 import (
+	"context"
 	"strconv"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 	log "github.com/sirupsen/logrus"
 )
 
-func ListUsers(c *gin.Context) {
+func ListUsers(ctx context.Context, c *app.RequestContext) {
 	var req model.PageReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -29,9 +30,9 @@ func ListUsers(c *gin.Context) {
 	})
 }
 
-func CreateUser(c *gin.Context) {
+func CreateUser(ctx context.Context, c *app.RequestContext) {
 	var req model.User
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -49,9 +50,9 @@ func CreateUser(c *gin.Context) {
 	}
 }
 
-func UpdateUser(c *gin.Context) {
+func UpdateUser(ctx context.Context, c *app.RequestContext) {
 	var req model.User
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -85,7 +86,7 @@ func UpdateUser(c *gin.Context) {
 	}
 }
 
-func DeleteUser(c *gin.Context) {
+func DeleteUser(ctx context.Context, c *app.RequestContext) {
 	idStr := c.Query("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
@@ -99,7 +100,7 @@ func DeleteUser(c *gin.Context) {
 	common.SuccessResp(c)
 }
 
-func GetUser(c *gin.Context) {
+func GetUser(ctx context.Context, c *app.RequestContext) {
 	idStr := c.Query("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
@@ -114,7 +115,7 @@ func GetUser(c *gin.Context) {
 	common.SuccessResp(c, user)
 }
 
-func Cancel2FAById(c *gin.Context) {
+func Cancel2FAById(ctx context.Context, c *app.RequestContext) {
 	idStr := c.Query("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
@@ -128,7 +129,7 @@ func Cancel2FAById(c *gin.Context) {
 	common.SuccessResp(c)
 }
 
-func DelUserCache(c *gin.Context) {
+func DelUserCache(ctx context.Context, c *app.RequestContext) {
 	username := c.Query("username")
 	err := op.DelUserCache(username)
 	if err != nil {

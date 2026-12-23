@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"fmt"
 	stdpath "path"
 	"strings"
@@ -17,20 +18,21 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/generic"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 )
 
 type MkdirOrLinkReq struct {
 	Path string `json:"path" form:"path"`
 }
 
-func FsMkdir(c *gin.Context) {
+func FsMkdir(ctx context.Context, c *app.RequestContext) {
 	var req MkdirOrLinkReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	reqPath, err := user.JoinPath(req.Path)
 	if err != nil {
 		common.ErrorResp(c, err, 403)
@@ -50,7 +52,7 @@ func FsMkdir(c *gin.Context) {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
 	}
-	if err := fs.MakeDir(c.Request.Context(), reqPath); err != nil {
+	if err := fs.MakeDir(ctx, reqPath); err != nil {
 		common.ErrorResp(c, err, 500)
 		return
 	}
@@ -68,9 +70,9 @@ type MoveCopyReq struct {
 }
 
 // FsMove performs batch move (individual item permission checks skipped for performance).
-func FsMove(c *gin.Context) {
+func FsMove(ctx context.Context, c *app.RequestContext) {
 	var req MoveCopyReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -78,7 +80,7 @@ func FsMove(c *gin.Context) {
 		common.ErrorStrResp(c, "Empty file names", 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if !user.CanMove() {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
@@ -132,7 +134,7 @@ func FsMove(c *gin.Context) {
 				common.ErrorStrResp(c, fmt.Sprintf("invalid file name [%s]", name), 400)
 				return
 			}
-			if res, _ := fs.Get(c.Request.Context(), stdpath.Join(dstDir, base), &fs.GetArgs{NoLog: true}); res != nil {
+			if res, _ := fs.Get(ctx, stdpath.Join(dstDir, base), &fs.GetArgs{NoLog: true}); res != nil {
 				if !req.SkipExisting {
 					common.ErrorStrResp(c, fmt.Sprintf("file [%s] exists", name), 403)
 					return
@@ -150,7 +152,7 @@ func FsMove(c *gin.Context) {
 		if p == "" {
 			continue
 		}
-		t, err := fs.Move(c.Request.Context(), p, dstDir, len(req.Names) > i+1)
+		t, err := fs.Move(ctx, p, dstDir, len(req.Names) > i+1)
 		if t != nil {
 			addedTasks = append(addedTasks, t)
 		}
@@ -159,7 +161,7 @@ func FsMove(c *gin.Context) {
 			return
 		}
 		if req.FollowSeed {
-			seedTasks, followErr := followSeedTransfer(c, "move", p, dstDir)
+			seedTasks, followErr := followSeedTransfer(ctx, c, "move", p, dstDir)
 			if followErr != nil {
 				common.ErrorResp(c, followErr, 500)
 				return
@@ -170,21 +172,21 @@ func FsMove(c *gin.Context) {
 
 	// Return immediately with task information
 	if len(addedTasks) > 0 {
-		common.SuccessResp(c, gin.H{
+		common.SuccessResp(c, hutils.H{
 			"message": fmt.Sprintf("Successfully created %d move task(s)", len(addedTasks)),
 			"tasks":   getTaskInfos(addedTasks),
 		})
 	} else {
-		common.SuccessResp(c, gin.H{
+		common.SuccessResp(c, hutils.H{
 			"message": "Move operations completed immediately",
 		})
 	}
 }
 
 // FsCopy performs batch copy (individual item permission checks skipped for performance).
-func FsCopy(c *gin.Context) {
+func FsCopy(ctx context.Context, c *app.RequestContext) {
 	var req MoveCopyReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -192,7 +194,7 @@ func FsCopy(c *gin.Context) {
 		common.ErrorStrResp(c, "Empty file names", 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if !user.CanCopy() {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
@@ -247,7 +249,7 @@ func FsCopy(c *gin.Context) {
 				common.ErrorStrResp(c, fmt.Sprintf("invalid file name [%s]", name), 400)
 				return
 			}
-			if res, _ := fs.Get(c.Request.Context(), stdpath.Join(dstDir, base), &fs.GetArgs{NoLog: true}); res != nil {
+			if res, _ := fs.Get(ctx, stdpath.Join(dstDir, base), &fs.GetArgs{NoLog: true}); res != nil {
 				if !req.SkipExisting && !req.Merge {
 					common.ErrorStrResp(c, fmt.Sprintf("file [%s] exists", name), 403)
 					return
@@ -268,9 +270,9 @@ func FsCopy(c *gin.Context) {
 		}
 		var t task.TaskExtensionInfo
 		if req.Merge {
-			t, err = fs.Merge(c.Request.Context(), p, dstDir, len(req.Names) > i+1)
+			t, err = fs.Merge(ctx, p, dstDir, len(req.Names) > i+1)
 		} else {
-			t, err = fs.Copy(c.Request.Context(), p, dstDir, len(req.Names) > i+1)
+			t, err = fs.Copy(ctx, p, dstDir, len(req.Names) > i+1)
 		}
 		if t != nil {
 			addedTasks = append(addedTasks, t)
@@ -280,7 +282,7 @@ func FsCopy(c *gin.Context) {
 			return
 		}
 		if req.FollowSeed {
-			seedTasks, followErr := followSeedTransfer(c, "copy", p, dstDir)
+			seedTasks, followErr := followSeedTransfer(ctx, c, "copy", p, dstDir)
 			if followErr != nil {
 				common.ErrorResp(c, followErr, 500)
 				return
@@ -291,12 +293,12 @@ func FsCopy(c *gin.Context) {
 
 	// Return immediately with task information
 	if len(addedTasks) > 0 {
-		common.SuccessResp(c, gin.H{
+		common.SuccessResp(c, hutils.H{
 			"message": fmt.Sprintf("Successfully created %d copy task(s)", len(addedTasks)),
 			"tasks":   getTaskInfos(addedTasks),
 		})
 	} else {
-		common.SuccessResp(c, gin.H{
+		common.SuccessResp(c, hutils.H{
 			"message": "Copy operations completed immediately",
 		})
 	}
@@ -309,13 +311,13 @@ type RenameReq struct {
 	FollowSeed bool   `json:"follow_seed"`
 }
 
-func FsRename(c *gin.Context) {
+func FsRename(ctx context.Context, c *app.RequestContext) {
 	var req RenameReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if !user.CanRename() {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
@@ -341,18 +343,18 @@ func FsRename(c *gin.Context) {
 	if !req.Overwrite {
 		dstPath := stdpath.Join(stdpath.Dir(reqPath), req.Name)
 		if dstPath != reqPath {
-			if res, _ := fs.Get(c.Request.Context(), dstPath, &fs.GetArgs{NoLog: true}); res != nil {
+			if res, _ := fs.Get(ctx, dstPath, &fs.GetArgs{NoLog: true}); res != nil {
 				common.ErrorStrResp(c, fmt.Sprintf("file [%s] exists", req.Name), 403)
 				return
 			}
 		}
 	}
-	if err := fs.Rename(c.Request.Context(), reqPath, req.Name); err != nil {
+	if err := fs.Rename(ctx, reqPath, req.Name); err != nil {
 		common.ErrorResp(c, err, 500)
 		return
 	}
 	if req.FollowSeed {
-		if err := followSeedRename(c, reqPath, req.Name); err != nil {
+		if err := followSeedRename(ctx, c, reqPath, req.Name); err != nil {
 			common.ErrorResp(c, err, 500)
 			return
 		}
@@ -374,9 +376,9 @@ type RemoveReq struct {
 }
 
 // FsRemove performs batch remove (individual item permission checks skipped for performance).
-func FsRemove(c *gin.Context) {
+func FsRemove(ctx context.Context, c *app.RequestContext) {
 	var req RemoveReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -384,7 +386,7 @@ func FsRemove(c *gin.Context) {
 		common.ErrorStrResp(c, "Empty file names", 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if !user.CanRemove() {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
@@ -422,14 +424,14 @@ func FsRemove(c *gin.Context) {
 		if path == "" {
 			continue
 		}
-		source, _ := fs.Get(c.Request.Context(), path, &fs.GetArgs{NoLog: true})
-		err := fs.Remove(c.Request.Context(), path)
+		source, _ := fs.Get(ctx, path, &fs.GetArgs{NoLog: true})
+		err := fs.Remove(ctx, path)
 		if err != nil {
 			common.ErrorResp(c, err, 500)
 			return
 		}
 		if req.FollowSeed && source != nil && !source.IsDir() {
-			if err = followSeedRemove(c, path); err != nil {
+			if err = followSeedRemove(ctx, c, path); err != nil {
 				common.ErrorResp(c, err, 500)
 				return
 			}
@@ -443,23 +445,23 @@ func seedSidecarPaths(filePath string) []string {
 	return []string{filePath + ".oss", filePath + ".torrent", filePath + ".cas", filePath + ".cas.torrent"}
 }
 
-func followSeedTransfer(c *gin.Context, operation, srcPath, dstDir string) ([]task.TaskExtensionInfo, error) {
-	source, err := fs.Get(c.Request.Context(), srcPath, &fs.GetArgs{NoLog: true})
+func followSeedTransfer(ctx context.Context, c *app.RequestContext, operation, srcPath, dstDir string) ([]task.TaskExtensionInfo, error) {
+	source, err := fs.Get(ctx, srcPath, &fs.GetArgs{NoLog: true})
 	if err != nil || source == nil || source.IsDir() {
 		return nil, nil
 	}
 	var tasks []task.TaskExtensionInfo
 	for _, sidecarPath := range seedSidecarPaths(srcPath) {
-		obj, err := fs.Get(c.Request.Context(), sidecarPath, &fs.GetArgs{NoLog: true})
+		obj, err := fs.Get(ctx, sidecarPath, &fs.GetArgs{NoLog: true})
 		if err != nil || obj == nil || obj.IsDir() {
 			continue
 		}
 		var current task.TaskExtensionInfo
 		switch operation {
 		case "copy":
-			current, err = fs.Copy(c.Request.Context(), sidecarPath, dstDir, true)
+			current, err = fs.Copy(ctx, sidecarPath, dstDir, true)
 		case "move":
-			current, err = fs.Move(c.Request.Context(), sidecarPath, dstDir, true)
+			current, err = fs.Move(ctx, sidecarPath, dstDir, true)
 		default:
 			return nil, fmt.Errorf("unsupported seed sidecar operation %q", operation)
 		}
@@ -473,31 +475,31 @@ func followSeedTransfer(c *gin.Context, operation, srcPath, dstDir string) ([]ta
 	return tasks, nil
 }
 
-func followSeedRename(c *gin.Context, srcPath, newName string) error {
-	source, err := fs.Get(c.Request.Context(), srcPath, &fs.GetArgs{NoLog: true})
+func followSeedRename(ctx context.Context, c *app.RequestContext, srcPath, newName string) error {
+	source, err := fs.Get(ctx, srcPath, &fs.GetArgs{NoLog: true})
 	if err != nil || source == nil || source.IsDir() {
 		return nil
 	}
 	for _, sidecarPath := range seedSidecarPaths(srcPath) {
-		obj, err := fs.Get(c.Request.Context(), sidecarPath, &fs.GetArgs{NoLog: true})
+		obj, err := fs.Get(ctx, sidecarPath, &fs.GetArgs{NoLog: true})
 		if err != nil || obj == nil || obj.IsDir() {
 			continue
 		}
 		suffix := strings.TrimPrefix(sidecarPath, srcPath)
-		if err = fs.Rename(c.Request.Context(), sidecarPath, newName+suffix, true); err != nil {
+		if err = fs.Rename(ctx, sidecarPath, newName+suffix, true); err != nil {
 			return fmt.Errorf("rename seed sidecar %s: %w", sidecarPath, err)
 		}
 	}
 	return nil
 }
 
-func followSeedRemove(c *gin.Context, srcPath string) error {
+func followSeedRemove(ctx context.Context, c *app.RequestContext, srcPath string) error {
 	for _, sidecarPath := range seedSidecarPaths(srcPath) {
-		obj, err := fs.Get(c.Request.Context(), sidecarPath, &fs.GetArgs{NoLog: true})
+		obj, err := fs.Get(ctx, sidecarPath, &fs.GetArgs{NoLog: true})
 		if err != nil || obj == nil || obj.IsDir() {
 			continue
 		}
-		if err = fs.Remove(c.Request.Context(), sidecarPath); err != nil {
+		if err = fs.Remove(ctx, sidecarPath); err != nil {
 			return fmt.Errorf("remove seed sidecar %s: %w", sidecarPath, err)
 		}
 	}
@@ -509,14 +511,14 @@ type RemoveEmptyDirectoryReq struct {
 }
 
 // FsRemoveEmptyDirectory recursively removes empty directories (individual item permission checks skipped for performance).
-func FsRemoveEmptyDirectory(c *gin.Context) {
+func FsRemoveEmptyDirectory(ctx context.Context, c *app.RequestContext) {
 	var req RemoveEmptyDirectoryReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
 
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	if !user.CanRemove() {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
@@ -536,9 +538,9 @@ func FsRemoveEmptyDirectory(c *gin.Context) {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
 	}
-	common.GinAppendValues(c, conf.MetaKey, meta)
+	ctx = common.ContentWithValues(ctx, conf.MetaKey, meta)
 
-	rootFiles, err := fs.List(c.Request.Context(), srcDir, &fs.ListArgs{})
+	rootFiles, err := fs.List(ctx, srcDir, &fs.ListArgs{})
 	if err != nil {
 		common.ErrorResp(c, err, 500)
 		return
@@ -569,7 +571,7 @@ func FsRemoveEmptyDirectory(c *gin.Context) {
 			continue
 		}
 
-		subFiles, err := fs.List(c.Request.Context(), removingFilePath, &fs.ListArgs{Refresh: true})
+		subFiles, err := fs.List(ctx, removingFilePath, &fs.ListArgs{Refresh: true})
 		if err != nil {
 			common.ErrorResp(c, err, 500)
 			return
@@ -577,7 +579,7 @@ func FsRemoveEmptyDirectory(c *gin.Context) {
 
 		if len(subFiles) == 0 {
 			// remove empty directory
-			err = fs.Remove(c.Request.Context(), removingFilePath)
+			err = fs.Remove(ctx, removingFilePath)
 			removedFiles[removingFilePath] = true
 			if err != nil {
 				common.ErrorResp(c, err, 500)
@@ -607,13 +609,13 @@ func FsRemoveEmptyDirectory(c *gin.Context) {
 }
 
 // Link return real link, just for proxy program, it may contain cookie, so just allowed for admin
-func Link(c *gin.Context) {
+func Link(ctx context.Context, c *app.RequestContext) {
 	var req MkdirOrLinkReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	//user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	//user := ctx.Value(conf.UserKey).(*model.User)
 	//rawPath := stdpath.Join(user.BasePath, req.Path)
 	// why need not join base_path? because it's always the full path
 	rawPath := req.Path
@@ -625,13 +627,13 @@ func Link(c *gin.Context) {
 	if storage.Config().NoLinkURL {
 		common.SuccessResp(c, model.Link{
 			URL: fmt.Sprintf("%s/p%s?d&sign=%s",
-				common.GetApiUrl(c),
+				common.GetApiUrl(ctx),
 				utils.EncodePath(rawPath, true),
 				sign.Sign(rawPath)),
 		})
 		return
 	}
-	link, _, err := fs.Link(c.Request.Context(), rawPath, model.LinkArgs{IP: c.ClientIP(), Header: c.Request.Header, Redirect: true})
+	link, _, err := fs.Link(ctx, rawPath, model.LinkArgs{IP: c.ClientIP(), Header: common.CompatHeader(c), Redirect: true})
 	if err != nil {
 		common.ErrorResp(c, err, 500)
 		return

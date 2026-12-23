@@ -1,11 +1,9 @@
 package handles
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +15,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
@@ -61,31 +59,31 @@ func prepareBackslashTraversalFs(t *testing.T) (root string, secretPath string) 
 	return root, secretPath
 }
 
-func invokeHandler(t *testing.T, user *model.User, payload any, handler gin.HandlerFunc) *httptest.ResponseRecorder {
+func invokeHandler(t *testing.T, user *model.User, payload any, handler app.HandlerFunc) *app.RequestContext {
 	t.Helper()
 	body, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	recorder := httptest.NewRecorder()
-	ctx, _ := gin.CreateTestContext(recorder)
-	req := httptest.NewRequest(http.MethodPost, "/api/fs/remove", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req = req.WithContext(context.WithValue(req.Context(), conf.UserKey, user))
-	ctx.Request = req
-	handler(ctx)
-	return recorder
+	c := app.NewContext(0)
+	c.Request.Header.SetMethod(http.MethodPost)
+	c.Request.SetRequestURI("/api/fs/remove")
+	c.Request.Header.SetContentTypeBytes([]byte("application/json"))
+	c.Request.Header.SetContentLength(len(body))
+	c.Request.SetBody(body)
+	ctx := context.WithValue(context.Background(), conf.UserKey, user)
+	handler(ctx, c)
+	return c
 }
 
 func TestFsRemoveRejectsBackslashTraversal(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	root, secretPath := prepareBackslashTraversalFs(t)
 	user := setupBackslashTraversalTest(t, root, 1<<3|1<<7)
 
 	for _, name := range []string{"../../ab/secret.txt", `..\..\ab\secret.txt`} {
-		recorder := invokeHandler(t, user, map[string]any{"dir": "/writable", "names": []string{name}}, FsRemove)
-		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":403`) {
-			t.Fatalf("payload %q: got status=%d body=%s, want 403", name, recorder.Code, recorder.Body.String())
+		c := invokeHandler(t, user, map[string]any{"dir": "/writable", "names": []string{name}}, FsRemove)
+		if c.Response.StatusCode() != http.StatusOK || !strings.Contains(string(c.Response.Body()), `"code":403`) {
+			t.Fatalf("payload %q: got status=%d body=%s, want 403", name, c.Response.StatusCode(), string(c.Response.Body()))
 		}
 		if _, err := os.Stat(secretPath); err != nil {
 			t.Fatalf("payload %q deleted sibling file: %v", name, err)
@@ -94,15 +92,14 @@ func TestFsRemoveRejectsBackslashTraversal(t *testing.T) {
 }
 
 func TestFsMoveRejectsBackslashTraversal(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	root, secretPath := prepareBackslashTraversalFs(t)
 	user := setupBackslashTraversalTest(t, root, 1<<3|1<<5)
 
-	recorder := invokeHandler(t, user, map[string]any{
+	c := invokeHandler(t, user, map[string]any{
 		"src_dir": "/writable", "dst_dir": "/", "names": []string{`..\..\ab\secret.txt`},
 	}, FsMove)
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":403`) {
-		t.Fatalf("got status=%d body=%s, want 403", recorder.Code, recorder.Body.String())
+	if c.Response.StatusCode() != http.StatusOK || !strings.Contains(string(c.Response.Body()), `"code":403`) {
+		t.Fatalf("got status=%d body=%s, want 403", c.Response.StatusCode(), string(c.Response.Body()))
 	}
 	if _, err := os.Stat(secretPath); err != nil {
 		t.Fatalf("backslash traversal moved sibling file: %v", err)
@@ -110,15 +107,14 @@ func TestFsMoveRejectsBackslashTraversal(t *testing.T) {
 }
 
 func TestFsCopyRejectsBackslashTraversal(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	root, secretPath := prepareBackslashTraversalFs(t)
 	user := setupBackslashTraversalTest(t, root, 1<<3|1<<6)
 
-	recorder := invokeHandler(t, user, map[string]any{
+	c := invokeHandler(t, user, map[string]any{
 		"src_dir": "/writable", "dst_dir": "/", "names": []string{`..\..\ab\secret.txt`},
 	}, FsCopy)
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"code":403`) {
-		t.Fatalf("got status=%d body=%s, want 403", recorder.Code, recorder.Body.String())
+	if c.Response.StatusCode() != http.StatusOK || !strings.Contains(string(c.Response.Body()), `"code":403`) {
+		t.Fatalf("got status=%d body=%s, want 403", c.Response.StatusCode(), string(c.Response.Body()))
 	}
 	if _, err := os.Stat(secretPath); err != nil {
 		t.Fatalf("backslash traversal affected sibling file: %v", err)

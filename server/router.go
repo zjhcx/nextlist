@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"slices"
 
 	"github.com/OpenListTeam/OpenList/v4/cmd/flags"
@@ -13,15 +14,16 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/server/handles"
 	"github.com/OpenListTeam/OpenList/v4/server/middlewares"
 	"github.com/OpenListTeam/OpenList/v4/server/static"
-	"github.com/gin-contrib/cors"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/app/server"
+	"github.com/cloudwego/hertz/pkg/route"
+	"github.com/hertz-contrib/cors"
 )
 
-func Init(e *gin.Engine) {
-	e.ContextWithFallback = true
+func Init(e *server.Hertz) {
 	if !slices.Contains([]string{"", "/"}, conf.URL.Path) {
-		e.GET("/", func(c *gin.Context) {
-			c.Redirect(302, conf.URL.Path)
+		e.GET("/", func(ctx context.Context, c *app.RequestContext) {
+			c.Redirect(302, []byte(conf.URL.Path))
 		})
 	}
 	Cors(e)
@@ -29,7 +31,7 @@ func Init(e *gin.Engine) {
 	if conf.Conf.Scheme.HttpPort != -1 && conf.Conf.Scheme.HttpsPort != -1 && conf.Conf.Scheme.ForceHttps {
 		e.Use(middlewares.ForceHttps)
 	}
-	g.Any("/ping", func(c *gin.Context) {
+	g.Any("/ping", func(ctx context.Context, c *app.RequestContext) {
 		c.String(200, "pong")
 	})
 	g.GET("/favicon.ico", handles.Favicon)
@@ -119,12 +121,12 @@ func Init(e *gin.Engine) {
 	if flags.Debug || flags.Dev {
 		debug(g.Group("/debug"))
 	}
-	static.Static(g, func(handlers ...gin.HandlerFunc) {
+	static.Static(g, func(handlers ...app.HandlerFunc) {
 		e.NoRoute(handlers...)
 	})
 }
 
-func admin(g *gin.RouterGroup) {
+func admin(g *route.RouterGroup) {
 	meta := g.Group("/meta")
 	meta.GET("/list", handles.ListMetas)
 	meta.GET("/get", handles.GetMeta)
@@ -198,7 +200,7 @@ func admin(g *gin.RouterGroup) {
 	scan.GET("/progress", handles.GetManualScanProgress)
 }
 
-func fsAndShare(g *gin.RouterGroup) {
+func fsAndShare(g *route.RouterGroup) {
 	g.Any("/list", handles.FsListSplit)
 	g.Any("/get", handles.FsGetSplit)
 	a := g.Group("/archive")
@@ -206,7 +208,7 @@ func fsAndShare(g *gin.RouterGroup) {
 	a.Any("/list", handles.FsArchiveListSplit)
 }
 
-func _fs(g *gin.RouterGroup) {
+func _fs(g *route.RouterGroup) {
 	g.Any("/search", middlewares.SearchIndex, handles.Search)
 	g.Any("/other", handles.FsOther)
 	g.Any("/dirs", handles.FsDirs)
@@ -230,9 +232,6 @@ func _fs(g *gin.RouterGroup) {
 	multipart.GET("/status", handles.MultipartStatus)
 	multipart.POST("/abort", handles.MultipartAbort)
 	g.POST("/link", middlewares.AuthAdmin, handles.Link)
-	// g.POST("/add_aria2", handles.AddOfflineDownload)
-	// g.POST("/add_qbit", handles.AddQbittorrent)
-	// g.POST("/add_transmission", handles.SetTransmission)
 	g.POST("/add_offline_download", handles.AddOfflineDownload)
 	g.POST("/archive/decompress", handles.FsArchiveDecompress)
 	// Torrent 相关接口
@@ -257,11 +256,11 @@ func _fs(g *gin.RouterGroup) {
 	g.POST("/get_direct_upload_info", handles.FsGetDirectUploadInfo)
 }
 
-func _task(g *gin.RouterGroup) {
+func _task(g *route.RouterGroup) {
 	handles.SetupTaskRoute(g)
 }
 
-func _sharing(g *gin.RouterGroup) {
+func _sharing(g *route.RouterGroup) {
 	g.Any("/list", handles.ListSharings)
 	g.GET("/get", handles.GetSharing)
 	g.POST("/create", handles.CreateSharing)
@@ -271,16 +270,15 @@ func _sharing(g *gin.RouterGroup) {
 	g.POST("/disable", handles.SetEnableSharing(true))
 }
 
-func Cors(r *gin.Engine) {
+func Cors(r *server.Hertz) {
 	config := cors.DefaultConfig()
-	// config.AllowAllOrigins = true
 	config.AllowOrigins = conf.Conf.Cors.AllowOrigins
 	config.AllowHeaders = conf.Conf.Cors.AllowHeaders
 	config.AllowMethods = conf.Conf.Cors.AllowMethods
 	r.Use(cors.New(config))
 }
 
-func InitS3(e *gin.Engine) {
+func InitS3(e *server.Hertz) {
 	Cors(e)
 	S3Server(e.Group("/"))
 }

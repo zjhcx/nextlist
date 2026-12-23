@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -21,8 +22,9 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils/random"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/protocol"
 	"github.com/coreos/go-oidc"
-	"github.com/gin-gonic/gin"
 	"github.com/go-resty/resty/v2"
 	"github.com/golang-jwt/jwt/v4"
 	"golang.org/x/oauth2"
@@ -66,7 +68,7 @@ func ssoBindingSessionDigest(session string) string {
 	return base64.RawURLEncoding.EncodeToString(digest[:])
 }
 
-func parseSSOBindingToken(c *gin.Context, rawToken, purpose string) (*ssoBindingClaims, error) {
+func parseSSOBindingToken(ctx context.Context, c *app.RequestContext, rawToken, purpose string) (*ssoBindingClaims, error) {
 	claims := &ssoBindingClaims{}
 	token, err := jwt.ParseWithClaims(rawToken, claims, func(token *jwt.Token) (interface{}, error) {
 		if token.Method != jwt.SigningMethodHS256 {
@@ -82,30 +84,30 @@ func parseSSOBindingToken(c *gin.Context, rawToken, purpose string) (*ssoBinding
 		(purpose == ssoBindingProofPurpose && claims.SsoID == "") {
 		return nil, errors.New("invalid SSO binding token payload")
 	}
-	session, err := c.Cookie(ssoBindingCookie)
-	if err != nil || ssoBindingSessionDigest(session) != claims.SessionDigest {
+	session := string(c.Cookie(ssoBindingCookie))
+	if session == "" || ssoBindingSessionDigest(session) != claims.SessionDigest {
 		return nil, errors.New("invalid SSO binding session")
 	}
 	return claims, nil
 }
 
-func generateSSOBindingToken(c *gin.Context, purpose, ssoID string) (string, error) {
-	session, err := c.Cookie(ssoBindingCookie)
+func generateSSOBindingToken(ctx context.Context, c *app.RequestContext, purpose, ssoID string) (string, error) {
+	session := string(c.Cookie(ssoBindingCookie))
 	expire := ssoBindingExpire
 	if purpose == ssoBindingStatePurpose {
 		session = random.String(32)
 		expire = stateExpire
-		c.SetSameSite(http.SameSiteLaxMode)
 		c.SetCookie(
 			ssoBindingCookie,
 			session,
 			int((stateExpire + ssoBindingExpire).Seconds()),
 			path.Join(conf.URL.Path, "/api"),
 			"",
-			strings.HasPrefix(common.GetApiUrl(c), "https://"),
+			protocol.CookieSameSiteLaxMode,
+			strings.HasPrefix(common.GetApiUrl(ctx), "https://"),
 			true,
 		)
-	} else if err != nil {
+	} else if session == "" {
 		return "", errors.New("missing SSO binding session")
 	}
 	now := time.Now()
@@ -128,7 +130,7 @@ func generateSSOBindingToken(c *gin.Context, purpose, ssoID string) (string, err
 // a frontend served from a different origin than the API can still receive the
 // result; otherwise it falls back to the API origin, or "/" to restrict
 // delivery to same-origin openers when that cannot be resolved.
-func ssoTargetOrigin(c *gin.Context) string {
+func ssoTargetOrigin(ctx context.Context, c *app.RequestContext) string {
 	if configured := setting.GetStr(conf.SSOPostMessageOrigin); configured != "" {
 		if u, err := url.Parse(configured); err == nil &&
 			(u.Scheme == "http" || u.Scheme == "https") &&
@@ -138,7 +140,7 @@ func ssoTargetOrigin(c *gin.Context) string {
 			return u.Scheme + "://" + u.Host
 		}
 	}
-	u, err := url.Parse(common.GetApiUrl(c))
+	u, err := url.Parse(common.GetApiUrl(ctx))
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "/"
 	}
@@ -148,13 +150,13 @@ func ssoTargetOrigin(c *gin.Context) string {
 // ssoPostMessage hands the SSO result back to the window that started the login.
 // The target origin is pinned so that an arbitrary page cannot open the SSO
 // endpoint in a popup and read the payload out of the message event.
-func ssoPostMessage(c *gin.Context, payload map[string]string) {
+func ssoPostMessage(ctx context.Context, c *app.RequestContext, payload map[string]string) {
 	data, err := utils.Json.MarshalToString(payload)
 	if err != nil {
 		common.ErrorResp(c, err, 500)
 		return
 	}
-	origin, err := utils.Json.MarshalToString(ssoTargetOrigin(c))
+	origin, err := utils.Json.MarshalToString(ssoTargetOrigin(ctx, c))
 	if err != nil {
 		common.ErrorResp(c, err, 500)
 		return
@@ -170,15 +172,15 @@ func ssoPostMessage(c *gin.Context, payload map[string]string) {
 	c.Data(200, "text/html; charset=utf-8", []byte(html))
 }
 
-func ssoRedirectUri(c *gin.Context, useCompatibility bool, method string) string {
+func ssoRedirectUri(ctx context.Context, c *app.RequestContext, useCompatibility bool, method string) string {
 	if useCompatibility {
-		return common.GetApiUrl(c) + "/api/auth/" + method
+		return common.GetApiUrl(ctx) + "/api/auth/" + method
 	} else {
-		return common.GetApiUrl(c) + "/api/auth/sso_callback" + "?method=" + method
+		return common.GetApiUrl(ctx) + "/api/auth/sso_callback" + "?method=" + method
 	}
 }
 
-func SSOLoginRedirect(c *gin.Context) {
+func SSOLoginRedirect(ctx context.Context, c *app.RequestContext) {
 	method := c.Query("method")
 	useCompatibility := setting.GetBool(conf.SSOCompatibilityMode)
 	enabled := setting.GetBool(conf.SSOLoginEnabled)
@@ -194,14 +196,14 @@ func SSOLoginRedirect(c *gin.Context) {
 		common.ErrorStrResp(c, "no method provided", 400)
 		return
 	}
-	redirectUri := ssoRedirectUri(c, useCompatibility, method)
+	redirectUri := ssoRedirectUri(ctx, c, useCompatibility, method)
 	urlValues.Add("response_type", "code")
 	urlValues.Add("redirect_uri", redirectUri)
 	urlValues.Add("client_id", clientId)
 	bindingState := ""
 	var err error
 	if method == "get_sso_id" {
-		bindingState, err = generateSSOBindingToken(c, ssoBindingStatePurpose, "")
+		bindingState, err = generateSSOBindingToken(ctx, c, ssoBindingStatePurpose, "")
 		if err != nil {
 			common.ErrorResp(c, err, 500)
 			return
@@ -234,7 +236,7 @@ func SSOLoginRedirect(c *gin.Context) {
 			urlValues.Add("state", endpoint)
 		}
 	case "OIDC":
-		oauth2Config, err := GetOIDCClient(c, useCompatibility, redirectUri, method)
+		oauth2Config, err := GetOIDCClient(ctx, c, useCompatibility, redirectUri, method)
 		if err != nil {
 			common.ErrorStrResp(c, err.Error(), 400)
 			return
@@ -242,23 +244,23 @@ func SSOLoginRedirect(c *gin.Context) {
 		if bindingState == "" {
 			bindingState = generateState(clientId, c.ClientIP())
 		}
-		c.Redirect(http.StatusFound, oauth2Config.AuthCodeURL(bindingState))
+		c.Redirect(http.StatusFound, []byte(oauth2Config.AuthCodeURL(bindingState)))
 		return
 	default:
 		common.ErrorStrResp(c, "invalid platform", 400)
 		return
 	}
-	c.Redirect(302, rUrl+urlValues.Encode())
+	c.Redirect(302, []byte(rUrl+urlValues.Encode()))
 }
 
 var ssoClient = resty.New().SetRetryCount(3)
 
-func GetOIDCClient(c *gin.Context, useCompatibility bool, redirectUri, method string) (*oauth2.Config, error) {
+func GetOIDCClient(ctx context.Context, c *app.RequestContext, useCompatibility bool, redirectUri, method string) (*oauth2.Config, error) {
 	if redirectUri == "" {
-		redirectUri = ssoRedirectUri(c, useCompatibility, method)
+		redirectUri = ssoRedirectUri(ctx, c, useCompatibility, method)
 	}
 	endpoint := setting.GetStr(conf.SSOEndpointName)
-	provider, err := oidc.NewProvider(c, endpoint)
+	provider, err := oidc.NewProvider(ctx, endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -323,26 +325,26 @@ func parseJWT(p string) ([]byte, error) {
 	return payload, nil
 }
 
-func OIDCLoginCallback(c *gin.Context) {
+func OIDCLoginCallback(ctx context.Context, c *app.RequestContext) {
 	useCompatibility := setting.GetBool(conf.SSOCompatibilityMode)
 	method := c.Query("method")
 	if useCompatibility {
-		method = path.Base(c.Request.URL.Path)
+		method = path.Base(string(c.URI().Path()))
 	}
 	clientId := setting.GetStr(conf.SSOClientId)
 	endpoint := setting.GetStr(conf.SSOEndpointName)
-	provider, err := oidc.NewProvider(c, endpoint)
+	provider, err := oidc.NewProvider(ctx, endpoint)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	oauth2Config, err := GetOIDCClient(c, useCompatibility, "", method)
+	oauth2Config, err := GetOIDCClient(ctx, c, useCompatibility, "", method)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
 	if method == "get_sso_id" {
-		if _, err := parseSSOBindingToken(c, c.Query("state"), ssoBindingStatePurpose); err != nil {
+		if _, err := parseSSOBindingToken(ctx, c, c.Query("state"), ssoBindingStatePurpose); err != nil {
 			common.ErrorStrResp(c, "incorrect or expired state parameter", 400)
 			return
 		}
@@ -350,7 +352,7 @@ func OIDCLoginCallback(c *gin.Context) {
 		common.ErrorStrResp(c, "incorrect or expired state parameter", 400)
 		return
 	}
-	oauth2Token, err := oauth2Config.Exchange(c, c.Query("code"))
+	oauth2Token, err := oauth2Config.Exchange(ctx, c.Query("code"))
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
@@ -363,7 +365,7 @@ func OIDCLoginCallback(c *gin.Context) {
 	verifier := provider.Verifier(&oidc.Config{
 		ClientID: clientId,
 	})
-	_, err = verifier.Verify(c, rawIDToken)
+	_, err = verifier.Verify(ctx, rawIDToken)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
@@ -379,16 +381,16 @@ func OIDCLoginCallback(c *gin.Context) {
 		return
 	}
 	if method == "get_sso_id" {
-		bindingProof, err := generateSSOBindingToken(c, ssoBindingProofPurpose, userID)
+		bindingProof, err := generateSSOBindingToken(ctx, c, ssoBindingProofPurpose, userID)
 		if err != nil {
 			common.ErrorResp(c, err, 500)
 			return
 		}
 		if useCompatibility {
-			c.Redirect(302, common.GetApiUrl(c)+"/@manage?sso_id="+bindingProof)
+			c.Redirect(302, []byte(common.GetApiUrl(ctx)+"/@manage?sso_id="+bindingProof))
 			return
 		}
-		ssoPostMessage(c, map[string]string{"sso_id": bindingProof})
+		ssoPostMessage(ctx, c, map[string]string{"sso_id": bindingProof})
 		return
 	}
 	if method == "sso_get_token" {
@@ -406,15 +408,15 @@ func OIDCLoginCallback(c *gin.Context) {
 			return
 		}
 		if useCompatibility {
-			c.Redirect(302, common.GetApiUrl(c)+"/@login?token="+token)
+			c.Redirect(302, []byte(common.GetApiUrl(ctx)+"/@login?token="+token))
 			return
 		}
-		ssoPostMessage(c, map[string]string{"token": token})
+		ssoPostMessage(ctx, c, map[string]string{"token": token})
 		return
 	}
 }
 
-func SSOLoginCallback(c *gin.Context) {
+func SSOLoginCallback(ctx context.Context, c *app.RequestContext) {
 	enabled := setting.GetBool(conf.SSOLoginEnabled)
 	usecompatibility := setting.GetBool(conf.SSOCompatibilityMode)
 	if !enabled {
@@ -423,7 +425,7 @@ func SSOLoginCallback(c *gin.Context) {
 	}
 	argument := c.Query("method")
 	if usecompatibility {
-		argument = path.Base(c.Request.URL.Path)
+		argument = path.Base(string(c.URI().Path()))
 	}
 	if !slices.Contains([]string{"get_sso_id", "sso_get_token"}, argument) {
 		common.ErrorResp(c, errors.New("invalid request"), 500)
@@ -482,7 +484,7 @@ func SSOLoginCallback(c *gin.Context) {
 		idField = []interface{}{"sub"}
 		usernameField = []interface{}{"preferred_username"}
 	case "OIDC":
-		OIDCLoginCallback(c)
+		OIDCLoginCallback(ctx, c)
 		return
 	default:
 		common.ErrorStrResp(c, "invalid platform", 400)
@@ -494,7 +496,7 @@ func SSOLoginCallback(c *gin.Context) {
 		return
 	}
 	if argument == "get_sso_id" {
-		if _, err := parseSSOBindingToken(c, c.Query("state"), ssoBindingStatePurpose); err != nil {
+		if _, err := parseSSOBindingToken(ctx, c, c.Query("state"), ssoBindingStatePurpose); err != nil {
 			common.ErrorStrResp(c, "incorrect or expired state parameter", 400)
 			return
 		}
@@ -513,9 +515,9 @@ func SSOLoginCallback(c *gin.Context) {
 	} else {
 		var redirect_uri string
 		if usecompatibility {
-			redirect_uri = common.GetApiUrl(c) + "/api/auth/" + argument
+			redirect_uri = common.GetApiUrl(ctx) + "/api/auth/" + argument
 		} else {
-			redirect_uri = common.GetApiUrl(c) + "/api/auth/sso_callback" + "?method=" + argument
+			redirect_uri = common.GetApiUrl(ctx) + "/api/auth/sso_callback" + "?method=" + argument
 		}
 		formData := map[string]string{
 			"client_id":     clientId,
@@ -552,16 +554,16 @@ func SSOLoginCallback(c *gin.Context) {
 		return
 	}
 	if argument == "get_sso_id" {
-		bindingProof, err := generateSSOBindingToken(c, ssoBindingProofPurpose, userID)
+		bindingProof, err := generateSSOBindingToken(ctx, c, ssoBindingProofPurpose, userID)
 		if err != nil {
 			common.ErrorResp(c, err, 500)
 			return
 		}
 		if usecompatibility {
-			c.Redirect(302, common.GetApiUrl(c)+"/@manage?sso_id="+bindingProof)
+			c.Redirect(302, []byte(common.GetApiUrl(ctx)+"/@manage?sso_id="+bindingProof))
 			return
 		}
-		ssoPostMessage(c, map[string]string{"sso_id": bindingProof})
+		ssoPostMessage(ctx, c, map[string]string{"sso_id": bindingProof})
 		return
 	}
 	username := utils.Json.Get(resp.Body(), usernameField...).ToString()
@@ -579,8 +581,8 @@ func SSOLoginCallback(c *gin.Context) {
 		return
 	}
 	if usecompatibility {
-		c.Redirect(302, common.GetApiUrl(c)+"/@login?token="+token)
+		c.Redirect(302, []byte(common.GetApiUrl(ctx)+"/@login?token="+token))
 		return
 	}
-	ssoPostMessage(c, map[string]string{"token": token})
+	ssoPostMessage(ctx, c, map[string]string{"token": token})
 }

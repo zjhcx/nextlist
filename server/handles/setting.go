@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,10 +14,10 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils/random"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/OpenListTeam/OpenList/v4/server/static"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
-func ResetToken(c *gin.Context) {
+func ResetToken(ctx context.Context, c *app.RequestContext) {
 	token := random.Token()
 	item := model.SettingItem{Key: "token", Value: token, Type: conf.TypeString, Group: model.SINGLE, Flag: model.PRIVATE}
 	if err := op.SaveSettingItem(&item); err != nil {
@@ -27,7 +28,7 @@ func ResetToken(c *gin.Context) {
 	common.SuccessResp(c, token)
 }
 
-func GetSetting(c *gin.Context) {
+func GetSetting(ctx context.Context, c *app.RequestContext) {
 	key := c.Query("key")
 	keys := c.Query("keys")
 	if key != "" {
@@ -47,9 +48,9 @@ func GetSetting(c *gin.Context) {
 	}
 }
 
-func SaveSettings(c *gin.Context) {
+func SaveSettings(ctx context.Context, c *app.RequestContext) {
 	var req []model.SettingItem
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -61,7 +62,7 @@ func SaveSettings(c *gin.Context) {
 	}
 }
 
-func ListSettings(c *gin.Context) {
+func ListSettings(ctx context.Context, c *app.RequestContext) {
 	groupStr := c.Query("group")
 	groupsStr := c.Query("groups")
 	var settings []model.SettingItem
@@ -93,7 +94,7 @@ func ListSettings(c *gin.Context) {
 	common.SuccessResp(c, settings)
 }
 
-func DefaultSettings(c *gin.Context) {
+func DefaultSettings(ctx context.Context, c *app.RequestContext) {
 	groupStr := c.Query("group")
 	groupsStr := c.Query("groups")
 	settings := data.InitialSettings()
@@ -133,7 +134,7 @@ func DefaultSettings(c *gin.Context) {
 	}
 }
 
-func DeleteSetting(c *gin.Context) {
+func DeleteSetting(ctx context.Context, c *app.RequestContext) {
 	key := c.Query("key")
 	if err := op.DeleteSettingItemByKey(key); err != nil {
 		common.ErrorResp(c, err, 500)
@@ -142,6 +143,6 @@ func DeleteSetting(c *gin.Context) {
 	common.SuccessResp(c)
 }
 
-func PublicSettings(c *gin.Context) {
+func PublicSettings(ctx context.Context, c *app.RequestContext) {
 	common.SuccessResp(c, op.GetPublicSettingsMap())
 }

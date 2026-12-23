@@ -14,7 +14,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
 type FsGetDirectUploadInfoReq struct {
@@ -27,9 +27,9 @@ type FsGetDirectUploadInfoReq struct {
 
 // FsGetDirectUploadInfo returns the direct upload info if supported by the driver
 // If the driver does not support direct upload, returns null for upload_info
-func FsGetDirectUploadInfo(c *gin.Context) {
+func FsGetDirectUploadInfo(ctx context.Context, c *app.RequestContext) {
 	var req FsGetDirectUploadInfoReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -40,7 +40,7 @@ func FsGetDirectUploadInfo(c *gin.Context) {
 		return
 	}
 	// Get user and join path
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	path, err = user.JoinPath(path)
 	if err != nil {
 		common.ErrorResp(c, err, 403)
@@ -83,9 +83,9 @@ func FsGetDirectUploadInfo(c *gin.Context) {
 		common.ErrorResp(c, errs.PermissionDenied, 403)
 		return
 	}
-	overwrite := c.GetHeader("Overwrite") != "false"
+	overwrite := string(c.GetHeader("Overwrite")) != "false"
 	if !overwrite {
-		res, err := fs.Get(c.Request.Context(), dstPath, &fs.GetArgs{NoLog: true})
+		res, err := fs.Get(ctx, dstPath, &fs.GetArgs{NoLog: true})
 		if err != nil && !errs.IsObjectNotFound(err) {
 			common.ErrorResp(c, err, 500)
 			return
@@ -101,7 +101,7 @@ func FsGetDirectUploadInfo(c *gin.Context) {
 			return
 		}
 	}
-	ctx := context.WithValue(c, conf.DirectUploadContentTypeKey, req.ContentType)
+	ctx = context.WithValue(ctx, conf.DirectUploadContentTypeKey, req.ContentType)
 	directUploadInfo, err := fs.GetDirectUploadInfo(ctx, req.Tool, path, req.FileName, req.FileSize, overwrite)
 	if err != nil {
 		if !overwrite && errs.IsObjectAlreadyExists(err) {

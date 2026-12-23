@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -14,19 +13,22 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/torrent"
 	"github.com/OpenListTeam/tache"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/common/config"
+	"github.com/cloudwego/hertz/pkg/common/ut"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
+	"github.com/cloudwego/hertz/pkg/route"
 )
 
 func TestDisplaySeedTaskDoesNotRegisterRetryRoutes(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	options := tache.DefaultOptions()
 	options.Running = false
 	manager := tache.NewManager[*fs.SeedSaveTask](tache.WithOptions(*options))
-	engine := gin.New()
+	engine := route.NewEngine(config.NewOptions(nil))
 	taskRoute(engine.Group("/seed_save"), manager, false)
 	routes := make(map[string]bool)
-	for _, route := range engine.Routes() {
-		routes[route.Path] = true
+	for _, rt := range engine.Routes() {
+		routes[rt.Path] = true
 	}
 	for _, suffix := range []string{"/retry", "/retry_some", "/retry_failed"} {
 		if routes["/seed_save"+suffix] {
@@ -94,16 +96,15 @@ func TestSeedConvertMatrixPreservesRequiredAndOptionalHashes(t *testing.T) {
 }
 
 func TestSeedSaveResultsError(t *testing.T) {
-	if err := seedSaveResultsError([]gin.H{{"method": "rapid_upload"}, {"method": "put_url"}}); err != nil {
+	if err := seedSaveResultsError([]hutils.H{{"method": "rapid_upload"}, {"method": "put_url"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := seedSaveResultsError([]gin.H{{"method": "unavailable"}, {"method": "put_url", "error": "failed"}}); err == nil {
+	if err := seedSaveResultsError([]hutils.H{{"method": "unavailable"}, {"method": "put_url", "error": "failed"}}); err == nil {
 		t.Fatal("partial failure was treated as success")
 	}
 }
 
 func TestConvertSeedIdentityCommentAndSelection(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {
 		name      string
 		selected  []int
@@ -128,26 +129,24 @@ func TestConvertSeedIdentityCommentAndSelection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			engine := gin.New()
-			engine.POST("/convert", func(c *gin.Context) {
-				c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), conf.UserKey, &model.User{ID: 1, BasePath: "/"}))
-				ConvertSeed(c)
+			engine := route.NewEngine(config.NewOptions(nil))
+			engine.POST("/convert", func(ctx context.Context, c *app.RequestContext) {
+				ctx = context.WithValue(ctx, conf.UserKey, &model.User{ID: 1, BasePath: "/"})
+				ConvertSeed(ctx, c)
 			})
-			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/convert", strings.NewReader(string(body)))
-			r.Header.Set("Content-Type", "application/json")
-			engine.ServeHTTP(w, r)
+			w := ut.PerformRequest(engine, http.MethodPost, "/convert", &ut.Body{Body: strings.NewReader(string(body)), Len: len(body)}, ut.Header{Key: "Content-Type", Value: "application/json"})
+			respBody := w.Result().Body()
 			var resp struct {
 				Code int `json:"code"`
 				Data struct {
 					SeedData string `json:"seed_data"`
 				} `json:"data"`
 			}
-			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			if err := json.Unmarshal(respBody, &resp); err != nil {
 				t.Fatal(err)
 			}
 			if resp.Code != 200 {
-				t.Fatalf("response=%s", w.Body.String())
+				t.Fatalf("response=%s", string(respBody))
 			}
 			data, err := base64.StdEncoding.DecodeString(resp.Data.SeedData)
 			if err != nil {

@@ -1,12 +1,12 @@
 package message
 
 import (
+	"context"
+	"errors"
 	"time"
 
-	"errors"
-
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
 )
 
 type Http struct {
@@ -18,7 +18,7 @@ type Req struct {
 	Message string `json:"message" form:"message"`
 }
 
-func (p *Http) GetHandle(c *gin.Context) {
+func (p *Http) GetHandle(ctx context.Context, c *app.RequestContext) {
 	select {
 	case message := <-p.ToSend:
 		common.SuccessResp(c, message)
@@ -27,9 +27,9 @@ func (p *Http) GetHandle(c *gin.Context) {
 	}
 }
 
-func (p *Http) SendHandle(c *gin.Context) {
+func (p *Http) SendHandle(ctx context.Context, c *app.RequestContext) {
 	var req Req
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}

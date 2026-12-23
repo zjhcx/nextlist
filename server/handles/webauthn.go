@@ -1,6 +1,7 @@
 package handles
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -14,18 +15,19 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 )
 
-func BeginAuthnLogin(c *gin.Context) {
+func BeginAuthnLogin(ctx context.Context, c *app.RequestContext) {
 	enabled := setting.GetBool(conf.WebauthnLoginEnabled)
 	if !enabled {
 		common.ErrorStrResp(c, "WebAuthn is not enabled", 403)
 		return
 	}
-	authnInstance, err := authn.NewAuthnInstance(c)
+	authnInstance, err := authn.NewAuthnInstance(ctx)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
@@ -56,25 +58,25 @@ func BeginAuthnLogin(c *gin.Context) {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	common.SuccessResp(c, gin.H{
+	common.SuccessResp(c, hutils.H{
 		"options": options,
 		"session": val,
 	})
 }
 
-func FinishAuthnLogin(c *gin.Context) {
+func FinishAuthnLogin(ctx context.Context, c *app.RequestContext) {
 	enabled := setting.GetBool(conf.WebauthnLoginEnabled)
 	if !enabled {
 		common.ErrorStrResp(c, "WebAuthn is not enabled", 403)
 		return
 	}
-	authnInstance, err := authn.NewAuthnInstance(c)
+	authnInstance, err := authn.NewAuthnInstance(ctx)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
 
-	sessionDataString := c.GetHeader("session")
+	sessionDataString := string(c.GetHeader("session"))
 	sessionDataBytes, err := base64.StdEncoding.DecodeString(sessionDataString)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
@@ -87,6 +89,11 @@ func FinishAuthnLogin(c *gin.Context) {
 		return
 	}
 
+	compatReq, err := common.CompatRequest(ctx, c)
+	if err != nil {
+		common.ErrorResp(c, err, 400)
+		return
+	}
 	var user *model.User
 	if username := c.Query("username"); username != "" {
 		user, err = db.GetUserByName(username)
@@ -94,7 +101,7 @@ func FinishAuthnLogin(c *gin.Context) {
 			common.ErrorUserLookupResp(c, err)
 			return
 		}
-		_, err = authnInstance.FinishLogin(user, sessionData, c.Request)
+		_, err = authnInstance.FinishLogin(user, sessionData, compatReq)
 	} else { // client-side discoverable login
 		_, err = authnInstance.FinishDiscoverableLogin(func(_, userHandle []byte) (webauthn.User, error) {
 			// first param `rawID` in this callback function is equal to ID in webauthn.Credential,
@@ -107,7 +114,7 @@ func FinishAuthnLogin(c *gin.Context) {
 			}
 
 			return user, nil
-		}, sessionData, c.Request)
+		}, sessionData, compatReq)
 	}
 	if err != nil {
 		if errs.IsDatabaseBusy(err) {
@@ -123,18 +130,18 @@ func FinishAuthnLogin(c *gin.Context) {
 		common.ErrorResp(c, err, 400, true)
 		return
 	}
-	common.SuccessResp(c, gin.H{"token": token})
+	common.SuccessResp(c, hutils.H{"token": token})
 }
 
-func BeginAuthnRegistration(c *gin.Context) {
+func BeginAuthnRegistration(ctx context.Context, c *app.RequestContext) {
 	enabled := setting.GetBool(conf.WebauthnLoginEnabled)
 	if !enabled {
 		common.ErrorStrResp(c, "WebAuthn is not enabled", 403)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 
-	authnInstance, err := authn.NewAuthnInstance(c)
+	authnInstance, err := authn.NewAuthnInstance(ctx)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
@@ -156,22 +163,22 @@ func BeginAuthnRegistration(c *gin.Context) {
 		return
 	}
 
-	common.SuccessResp(c, gin.H{
+	common.SuccessResp(c, hutils.H{
 		"options": options,
 		"session": val,
 	})
 }
 
-func FinishAuthnRegistration(c *gin.Context) {
+func FinishAuthnRegistration(ctx context.Context, c *app.RequestContext) {
 	enabled := setting.GetBool(conf.WebauthnLoginEnabled)
 	if !enabled {
 		common.ErrorStrResp(c, "WebAuthn is not enabled", 403)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
-	sessionDataString := c.GetHeader("Session")
+	user := ctx.Value(conf.UserKey).(*model.User)
+	sessionDataString := string(c.GetHeader("Session"))
 
-	authnInstance, err := authn.NewAuthnInstance(c)
+	authnInstance, err := authn.NewAuthnInstance(ctx)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
@@ -189,7 +196,12 @@ func FinishAuthnRegistration(c *gin.Context) {
 		return
 	}
 
-	credential, err := authnInstance.FinishRegistration(user, sessionData, c.Request)
+	compatReq, err := common.CompatRequest(ctx, c)
+	if err != nil {
+		common.ErrorResp(c, err, 400)
+		return
+	}
+	credential, err := authnInstance.FinishRegistration(user, sessionData, compatReq)
 
 	if err != nil {
 		common.ErrorResp(c, err, 400)
@@ -208,13 +220,13 @@ func FinishAuthnRegistration(c *gin.Context) {
 	common.SuccessResp(c, "Registered Successfully")
 }
 
-func DeleteAuthnLogin(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+func DeleteAuthnLogin(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
 	type DeleteAuthnReq struct {
 		ID string `json:"id"`
 	}
 	var req DeleteAuthnReq
-	err := c.ShouldBind(&req)
+	err := c.BindAndValidate(&req)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
@@ -232,12 +244,12 @@ func DeleteAuthnLogin(c *gin.Context) {
 	common.SuccessResp(c, "Deleted Successfully")
 }
 
-func GetAuthnCredentials(c *gin.Context) {
+func GetAuthnCredentials(ctx context.Context, c *app.RequestContext) {
 	type WebAuthnCredentials struct {
 		ID          []byte `json:"id"`
 		FingerPrint string `json:"fingerprint"`
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	credentials := user.WebAuthnCredentials()
 	res := make([]WebAuthnCredentials, 0, len(credentials))
 	for _, v := range credentials {

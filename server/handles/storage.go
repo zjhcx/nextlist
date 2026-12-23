@@ -14,7 +14,8 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -28,8 +29,8 @@ type detailWithIndex struct {
 	val *model.StorageDetails
 }
 
-func makeStorageResp(ctx *gin.Context, storages []model.Storage) []*StorageResp {
-	waitCtx, cancel := context.WithTimeout(ctx.Request.Context(), time.Second*3)
+func makeStorageResp(ctx context.Context, c *app.RequestContext, storages []model.Storage) []*StorageResp {
+	waitCtx, cancel := context.WithTimeout(ctx, time.Second*3)
 	defer cancel()
 	ret := make([]*StorageResp, len(storages))
 	detailsChan := make(chan detailWithIndex, len(storages))
@@ -74,9 +75,9 @@ func makeStorageResp(ctx *gin.Context, storages []model.Storage) []*StorageResp 
 	return ret
 }
 
-func ListStorages(c *gin.Context) {
+func ListStorages(ctx context.Context, c *app.RequestContext) {
 	var req model.PageReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -88,84 +89,84 @@ func ListStorages(c *gin.Context) {
 		return
 	}
 	common.SuccessResp(c, common.PageResp{
-		Content: makeStorageResp(c, storages),
+		Content: makeStorageResp(ctx, c, storages),
 		Total:   total,
 	})
 }
 
-func CreateStorage(c *gin.Context) {
+func CreateStorage(ctx context.Context, c *app.RequestContext) {
 	var req model.Storage
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if id, err := op.CreateStorage(c.Request.Context(), req); err != nil {
-		common.ErrorWithDataResp(c, err, 500, gin.H{
+	if id, err := op.CreateStorage(ctx, req); err != nil {
+		common.ErrorWithDataResp(c, err, 500, hutils.H{
 			"id": id,
 		}, true)
 	} else {
-		common.SuccessResp(c, gin.H{
+		common.SuccessResp(c, hutils.H{
 			"id": id,
 		})
 	}
 }
 
-func UpdateStorage(c *gin.Context) {
+func UpdateStorage(ctx context.Context, c *app.RequestContext) {
 	var req model.Storage
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if err := op.UpdateStorage(c.Request.Context(), req); err != nil {
+	if err := op.UpdateStorage(ctx, req); err != nil {
 		common.ErrorResp(c, err, 500, true)
 	} else {
 		common.SuccessResp(c)
 	}
 }
 
-func DeleteStorage(c *gin.Context) {
+func DeleteStorage(ctx context.Context, c *app.RequestContext) {
 	idStr := c.Query("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if err := op.DeleteStorageById(c.Request.Context(), uint(id)); err != nil {
+	if err := op.DeleteStorageById(ctx, uint(id)); err != nil {
 		common.ErrorResp(c, err, 500, true)
 		return
 	}
 	common.SuccessResp(c)
 }
 
-func DisableStorage(c *gin.Context) {
+func DisableStorage(ctx context.Context, c *app.RequestContext) {
 	idStr := c.Query("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if err := op.DisableStorage(c.Request.Context(), uint(id)); err != nil {
+	if err := op.DisableStorage(ctx, uint(id)); err != nil {
 		common.ErrorResp(c, err, 500, true)
 		return
 	}
 	common.SuccessResp(c)
 }
 
-func EnableStorage(c *gin.Context) {
+func EnableStorage(ctx context.Context, c *app.RequestContext) {
 	idStr := c.Query("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	if err := op.EnableStorage(c.Request.Context(), uint(id)); err != nil {
+	if err := op.EnableStorage(ctx, uint(id)); err != nil {
 		common.ErrorResp(c, err, 500, true)
 		return
 	}
 	common.SuccessResp(c)
 }
 
-func GetStorage(c *gin.Context) {
+func GetStorage(ctx context.Context, c *app.RequestContext) {
 	idStr := c.Query("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
@@ -180,7 +181,7 @@ func GetStorage(c *gin.Context) {
 	common.SuccessResp(c, storage)
 }
 
-func LoadAllStorages(c *gin.Context) {
+func LoadAllStorages(ctx context.Context, c *app.RequestContext) {
 	storages, err := db.GetEnabledStorages()
 	if err != nil {
 		log.Errorf("failed get enabled storages: %+v", err)

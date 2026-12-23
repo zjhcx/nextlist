@@ -27,7 +27,8 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	hash_extend "github.com/OpenListTeam/OpenList/v4/pkg/utils/hash"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/gin-gonic/gin"
+	"github.com/cloudwego/hertz/pkg/app"
+	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 	"github.com/pkg/errors"
 )
 
@@ -366,9 +367,9 @@ type CASInfoResp struct {
 }
 
 // ParseTorrent 解析 torrent 文件，返回文件列表等信息
-func ParseTorrent(c *gin.Context) {
+func ParseTorrent(ctx context.Context, c *app.RequestContext) {
 	var req ParseTorrentReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -444,11 +445,11 @@ type TorrentRapidUploadReq struct {
 }
 
 // TorrentRapidUpload 从 torrent 文件中提取 CAS 信息尝试秒传到天翼云
-func TorrentRapidUpload(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+func TorrentRapidUpload(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
 
 	var req TorrentRapidUploadReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -501,7 +502,7 @@ func TorrentRapidUpload(c *gin.Context) {
 	}
 
 	// 获取目标目录对象
-	dstDir, err := op.Get(c.Request.Context(), storage, dstDirActualPath)
+	dstDir, err := op.Get(ctx, storage, dstDirActualPath)
 	if err != nil {
 		common.ErrorResp(c, fmt.Errorf("failed to get the destination folder: %w", err), 500)
 		return
@@ -527,7 +528,7 @@ func TorrentRapidUpload(c *gin.Context) {
 		return
 	}
 	// 秒传是同步接口，同时挂一个展示用任务，任务列表里能看到进行中的状态
-	progress := fs.NewSeedSaveTask(c.Request.Context(), user, "rapid upload "+rapidReq.Name)
+	progress := fs.NewSeedSaveTask(ctx, user, "rapid upload "+rapidReq.Name)
 	progress.Report(0, 1, rapidReq.Name, "rapid uploading")
 	obj, err := rapid.RapidUploadByHashes(progress.Ctx(), dstDir, rapidReq, true)
 	if cancelErr := progress.Ctx().Err(); cancelErr != nil {
@@ -541,7 +542,7 @@ func TorrentRapidUpload(c *gin.Context) {
 	progress.Report(1, 1, obj.GetName(), "rapid upload done")
 	progress.Finish(nil)
 
-	common.SuccessResp(c, gin.H{
+	common.SuccessResp(c, hutils.H{
 		"message":   "rapid upload succeeded",
 		"file_name": obj.GetName(),
 		"file_size": obj.GetSize(),
@@ -549,7 +550,7 @@ func TorrentRapidUpload(c *gin.Context) {
 }
 
 // UploadTorrentAndParse 通过文件上传方式解析 torrent
-func UploadTorrentAndParse(c *gin.Context) {
+func UploadTorrentAndParse(ctx context.Context, c *app.RequestContext) {
 	file, err := c.FormFile("torrent")
 	if err != nil {
 		common.ErrorResp(c, fmt.Errorf("failed to read the uploaded file: %w", err), 400)
@@ -621,7 +622,7 @@ func UploadTorrentAndParse(c *gin.Context) {
 	}
 
 	// 同时返回 Base64 编码的 torrent 数据，方便后续使用
-	common.SuccessResp(c, gin.H{
+	common.SuccessResp(c, hutils.H{
 		"info":         resp,
 		"torrent_data": base64.StdEncoding.EncodeToString(torrentData),
 	})
@@ -638,11 +639,11 @@ type GenerateTorrentReq struct {
 // GenerateTorrentForPath 为指定路径的文件生成 torrent
 // 这是一个通用接口，适用于所有驱动
 // 会获取文件内容计算哈希，然后生成 torrent
-func GenerateTorrentForPath(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+func GenerateTorrentForPath(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
 
 	var req GenerateTorrentReq
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.BindAndValidate(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -680,7 +681,7 @@ func GenerateTorrentForPath(c *gin.Context) {
 	}
 
 	// 获取文件对象
-	obj, err := op.Get(c.Request.Context(), storage, actualPath)
+	obj, err := op.Get(ctx, storage, actualPath)
 	if err != nil {
 		common.ErrorResp(c, fmt.Errorf("failed to get the file: %w", err), 500)
 		return
@@ -697,7 +698,7 @@ func GenerateTorrentForPath(c *gin.Context) {
 	}
 
 	// 获取文件下载链接
-	link, _, err := op.Link(c.Request.Context(), storage, actualPath, model.LinkArgs{})
+	link, _, err := op.Link(ctx, storage, actualPath, model.LinkArgs{})
 	if err != nil {
 		common.ErrorResp(c, fmt.Errorf("failed to get the file link: %w", err), 500)
 		return
@@ -713,7 +714,7 @@ func GenerateTorrentForPath(c *gin.Context) {
 	}
 
 	// 读取整个文件
-	rc, err := stream.NewResumableReader(c.Request.Context(), rangeReader, obj.GetSize())
+	rc, err := stream.NewResumableReader(ctx, rangeReader, obj.GetSize())
 	if err != nil {
 		common.ErrorResp(c, fmt.Errorf("failed to read the file: %w", err), 500)
 		return
@@ -738,7 +739,7 @@ func GenerateTorrentForPath(c *gin.Context) {
 		infoHash = t.GetInfoHashHex()
 	}
 
-	common.SuccessResp(c, gin.H{
+	common.SuccessResp(c, hutils.H{
 		"torrent_data": base64.StdEncoding.EncodeToString(torrentData),
 		"info_hash":    infoHash,
 		"file_name":    obj.GetName() + ".torrent",
@@ -888,9 +889,9 @@ func decodeSeedData(req SeedDataReq) ([]byte, *torrent.Seed, string, error) {
 }
 
 // ParseSeed parses OSS, torrent or CAS data into one preview contract.
-func ParseSeed(c *gin.Context) {
+func ParseSeed(ctx context.Context, c *app.RequestContext) {
 	var req SeedDataReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.BindJSON(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -905,14 +906,14 @@ func ParseSeed(c *gin.Context) {
 		hasSource = hasSource || firstUsableSeedSource(file) != ""
 		hasRapidHashes = hasRapidHashes || file.Hashes.MD5 != "" || file.Hashes.SHA1 != "" || file.Hashes.SHA256 != ""
 	}
-	common.SuccessResp(c, gin.H{
+	common.SuccessResp(c, hutils.H{
 		"format":      format,
 		"seed":        seed,
 		"files":       seed.Files,
 		"total_size":  seedTotalSize(seed),
 		"diagnostics": seedDiagnostics(seed),
 		"conversions": seedConversionStates(seed, format),
-		"capabilities": gin.H{
+		"capabilities": hutils.H{
 			"rapid_upload": hasRapidHashes, "offline_download": hasSource || format == "torrent",
 			"transfer": hasSource, "convert": true, "edit": true, "recalculate": true,
 		},
@@ -921,7 +922,7 @@ func ParseSeed(c *gin.Context) {
 }
 
 // UploadSeedAndParse parses a multipart seed upload with the same limits as JSON parsing.
-func UploadSeedAndParse(c *gin.Context) {
+func UploadSeedAndParse(ctx context.Context, c *app.RequestContext) {
 	file, err := c.FormFile("seed")
 	if err != nil {
 		common.ErrorResp(c, err, 400)
@@ -948,7 +949,7 @@ func UploadSeedAndParse(c *gin.Context) {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	common.SuccessResp(c, gin.H{
+	common.SuccessResp(c, hutils.H{
 		"format":      format,
 		"seed":        seed,
 		"seed_data":   base64.StdEncoding.EncodeToString(data),
@@ -960,9 +961,9 @@ func UploadSeedAndParse(c *gin.Context) {
 //
 // 支持一次转换到多个格式：逐个编码并写入目标目录，返回 artifacts。
 // 只有一个目标格式时，响应仍保留原来的 format / data / seed_data / name / size / path 字段。
-func ConvertSeed(c *gin.Context) {
+func ConvertSeed(ctx context.Context, c *app.RequestContext) {
 	var req SeedConvertReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.BindJSON(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -976,7 +977,7 @@ func ConvertSeed(c *gin.Context) {
 		common.ErrorStrResp(c, "target format is required", 400)
 		return
 	}
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+	user := ctx.Value(conf.UserKey).(*model.User)
 	source := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(sourceFormat), "."))
 	selectionChanged, err := selectSeedConvertFiles(seed, req.SelectedFiles)
 	if err != nil {
@@ -992,7 +993,7 @@ func ConvertSeed(c *gin.Context) {
 			continue
 		}
 		if diags := torrent.DiagnoseConversion(seed, target); len(diags) > 0 && !req.ComputeMissing {
-			common.SuccessResp(c, gin.H{"convertible": false, "format": target, "diagnostics": diags})
+			common.SuccessResp(c, hutils.H{"convertible": false, "format": target, "diagnostics": diags})
 			return
 		}
 	}
@@ -1016,7 +1017,7 @@ func ConvertSeed(c *gin.Context) {
 		}
 	}
 
-	artifacts := make([]gin.H, 0, len(targets))
+	artifacts := make([]hutils.H, 0, len(targets))
 	for _, target := range targets {
 		// 每个目标独立解码：CAS 补算会把 PieceSize 固定成 10MiB，
 		// 复用同一个 seed 会污染 torrent 目标的 pieces
@@ -1044,7 +1045,7 @@ func ConvertSeed(c *gin.Context) {
 				data, convertErr = torrent.UpdateSeedComment(rawData, sourceFormat, targetSeed.Comment)
 			}
 		} else {
-			data, convertErr = convertSeedToFormat(c.Request.Context(), user, targetSeed, target, req)
+			data, convertErr = convertSeedToFormat(ctx, user, targetSeed, target, req)
 		}
 		if convertErr != nil {
 			code := seedSaveErrorCode(convertErr)
@@ -1055,18 +1056,18 @@ func ConvertSeed(c *gin.Context) {
 			return
 		}
 		fileName := stdpath.Base(targetSeed.Name) + "." + target
-		artifact := gin.H{
+		artifact := hutils.H{
 			"convertible": true, "format": target, "name": fileName, "file_name": fileName,
 			"data":      base64.StdEncoding.EncodeToString(data),
 			"seed_data": base64.StdEncoding.EncodeToString(data), "size": len(data),
 		}
 		if dstDir != "" {
 			fileStream := &stream.FileStream{
-				Ctx:    c.Request.Context(),
+				Ctx:    ctx,
 				Obj:    &model.Object{Name: fileName, Size: int64(len(data)), Modified: time.Now()},
 				Reader: bytes.NewReader(data), Mimetype: "application/octet-stream",
 			}
-			if err := fs.PutDirectly(c.Request.Context(), dstDir, fileStream); err != nil {
+			if err := fs.PutDirectly(ctx, dstDir, fileStream); err != nil {
 				common.ErrorResp(c, err, 500)
 				return
 			}
@@ -1076,7 +1077,7 @@ func ConvertSeed(c *gin.Context) {
 	}
 
 	first := artifacts[0]
-	result := gin.H{
+	result := hutils.H{
 		"convertible": true,
 		"artifacts":   artifacts,
 		"format":      first["format"],
@@ -1230,9 +1231,9 @@ func seedConvertMatrixMissing(seed *torrent.Seed, matrix SeedHashMatrix) bool {
 }
 
 // DiagnoseSeed reports conversion requirements for every supported container.
-func DiagnoseSeed(c *gin.Context) {
+func DiagnoseSeed(ctx context.Context, c *app.RequestContext) {
 	var req SeedDataReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.BindJSON(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -1334,10 +1335,10 @@ func toSeedGenerateParams(req SeedGenerateReq) fs.SeedGenerateParams {
 
 // GenerateSeedForPaths reads each file once while calculating complete hashes.
 // Requests exceeding the synchronous size limit are queued as a background task.
-func GenerateSeedForPaths(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+func GenerateSeedForPaths(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
 	var req SeedGenerateReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.BindJSON(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -1349,7 +1350,7 @@ func GenerateSeedForPaths(c *gin.Context) {
 		req.Formats = []string{req.Format}
 	}
 	params := toSeedGenerateParams(req)
-	async, err := fs.SeedGenerateNeedsAsync(c.Request.Context(), user, req.Paths)
+	async, err := fs.SeedGenerateNeedsAsync(ctx, user, req.Paths)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
@@ -1364,15 +1365,15 @@ func GenerateSeedForPaths(c *gin.Context) {
 			return
 		}
 		params.OutputPath = outputPath
-		taskInfo, addErr := fs.AddSeedGenerateTask(c.Request.Context(), user, params)
+		taskInfo, addErr := fs.AddSeedGenerateTask(ctx, user, params)
 		if addErr != nil {
 			common.ErrorResp(c, addErr, 500)
 			return
 		}
-		common.SuccessResp(c, gin.H{"task": getTaskInfo(taskInfo), "async": true})
+		common.SuccessResp(c, hutils.H{"task": getTaskInfo(taskInfo), "async": true})
 		return
 	}
-	artifacts, seed, genErr := fs.GenerateSeedArtifacts(c.Request.Context(), user, params)
+	artifacts, seed, genErr := fs.GenerateSeedArtifacts(ctx, user, params)
 	if genErr != nil {
 		status := 400
 		if errors.Is(genErr, errs.PermissionDenied) {
@@ -1381,7 +1382,7 @@ func GenerateSeedForPaths(c *gin.Context) {
 		common.ErrorResp(c, genErr, status)
 		return
 	}
-	common.SuccessResp(c, gin.H{"artifacts": artifacts, "seed": seed})
+	common.SuccessResp(c, hutils.H{"artifacts": artifacts, "seed": seed})
 }
 
 // loadSeedDefaultTrackers returns the configured default tracker list, one per line.
@@ -1413,10 +1414,10 @@ func directSourceAvailable(meta *model.Meta, path string) bool {
 }
 
 // SeedCapabilities reports whether files can use hashes, source URLs or require downloading.
-func SeedCapabilities(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+func SeedCapabilities(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
 	var req SeedCapabilityReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.BindJSON(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -1426,7 +1427,7 @@ func SeedCapabilities(c *gin.Context) {
 			return
 		}
 		// 目录先展开成文件，能力探测与生成才能对同一批文件做判断
-		entries, expandErr := fs.ExpandSeedSources(c.Request.Context(), user, req.Paths, false)
+		entries, expandErr := fs.ExpandSeedSources(ctx, user, req.Paths, false)
 		if expandErr != nil {
 			common.ErrorResp(c, expandErr, 400)
 			return
@@ -1435,7 +1436,7 @@ func SeedCapabilities(c *gin.Context) {
 			common.ErrorStrResp(c, "no files found under the selected paths", 400)
 			return
 		}
-		files := make([]gin.H, 0, len(entries))
+		files := make([]hutils.H, 0, len(entries))
 		var estimatedTraffic int64
 		existing := make(map[string]bool)
 		for _, entry := range entries {
@@ -1453,7 +1454,7 @@ func SeedCapabilities(c *gin.Context) {
 				return
 			}
 			if obj == nil {
-				obj, getErr = op.Get(c.Request.Context(), storage, actualPath)
+				obj, getErr = op.Get(ctx, storage, actualPath)
 				if getErr != nil {
 					common.ErrorResp(c, fmt.Errorf("seed path must be a readable file: %s", requestedPath), 400)
 					return
@@ -1475,13 +1476,13 @@ func SeedCapabilities(c *gin.Context) {
 			}
 			// Probe whether the storage can be streamed for server-side hashing.
 			streamable := false
-			if link, _, linkErr := op.Link(c.Request.Context(), storage, actualPath, model.LinkArgs{}); linkErr == nil && link != nil {
+			if link, _, linkErr := op.Link(ctx, storage, actualPath, model.LinkArgs{}); linkErr == nil && link != nil {
 				if _, rrErr := stream.GetRangeReaderFromLink(obj.GetSize(), link); rrErr == nil {
 					streamable = true
 				}
 				_ = link.Close()
 			}
-			files = append(files, gin.H{
+			files = append(files, hutils.H{
 				"path": requestedPath, "name": obj.GetName(), "size": obj.GetSize(),
 				"available_hashes": available, "requires_download": requiresDownload,
 				"requires_fetch": requiresDownload, "estimated_traffic": fileTraffic,
@@ -1495,8 +1496,8 @@ func SeedCapabilities(c *gin.Context) {
 				existingHashes = append(existingHashes, name)
 			}
 		}
-		common.SuccessResp(c, gin.H{
-			"formats": gin.H{"oss": true, "torrent": true, "cas": true},
+		common.SuccessResp(c, hutils.H{
+			"formats": hutils.H{"oss": true, "torrent": true, "cas": true},
 			"files":   files, "existing_hashes": existingHashes, "estimated_traffic": estimatedTraffic,
 			"default_matrix": loadSeedDefaultMatrix(), "trackers": loadSeedDefaultTrackers(),
 		})
@@ -1529,7 +1530,7 @@ func SeedCapabilities(c *gin.Context) {
 	rapidUploader := seedRapidUploaderFor(storage)
 	_, putURL := storage.(driver.PutURL)
 	_, putURLResult := storage.(driver.PutURLResult)
-	files := make([]gin.H, 0, len(seed.Files))
+	files := make([]hutils.H, 0, len(seed.Files))
 	for _, file := range seed.Files {
 		hasCAS := seedFileSupportsRapidUpload(rapidUploader, file)
 		hasSource := firstUsableSeedSource(file) != ""
@@ -1541,7 +1542,7 @@ func SeedCapabilities(c *gin.Context) {
 		} else if hasSource {
 			method = "offline_download"
 		}
-		files = append(files, gin.H{"path": file.Path, "method": method, "requires_download": method == "download_required"})
+		files = append(files, hutils.H{"path": file.Path, "method": method, "requires_download": method == "download_required"})
 	}
 	globalPolicy := setting.GetStr(conf.SeedAutoGeneratePolicy, "off")
 	policy := strings.ToLower(strings.TrimSpace(req.Override))
@@ -1562,22 +1563,22 @@ func SeedCapabilities(c *gin.Context) {
 		}
 		usesPieces = rapidUploader.RapidHashNeedsPieces()
 	}
-	driverSupports := gin.H{
+	driverSupports := hutils.H{
 		"cas_rapid":         rapidUploader != nil,
 		"put_url":           putURL || putURLResult,
 		"offline_download":  true,
 		"rapid_hash_algos":  rapidAlgos,
 		"rapid_uses_pieces": usesPieces,
 	}
-	common.SuccessResp(c, gin.H{
+	common.SuccessResp(c, hutils.H{
 		"driver": storage.Config().Name, "global_policy": globalPolicy,
 		"resolved_policy": policy, "files": files, "driver_supports": driverSupports,
 	})
 }
 
 // UpdateSeedChannels updates public discovery metadata and keeps the requested container.
-func UpdateSeedChannels(c *gin.Context) {
-	UpdateSeed(c)
+func UpdateSeedChannels(ctx context.Context, c *app.RequestContext) {
+	UpdateSeed(ctx, c)
 }
 
 // applySeedUpdateOptions folds the frontend options passthrough into typed fields.
@@ -1621,7 +1622,7 @@ func validateSeedSource(src torrent.SeedSource) error {
 // rehashSeedFile reads one server-side file and recomputes its whole and piece hashes.
 // cas 为 true 时忽略传入的 pieceSize，改用 CASSliceSize(size)：CAS 的分片由文件大小
 // 唯一决定，用户配置对它无效；同时回填最终分片摘要。
-func rehashSeedFile(c *gin.Context, user *model.User, sourcePath string, pieceSize int64, cas bool) (torrent.SeedFile, error) {
+func rehashSeedFile(ctx context.Context, c *app.RequestContext, user *model.User, sourcePath string, pieceSize int64, cas bool) (torrent.SeedFile, error) {
 	var out torrent.SeedFile
 	fullPath, err := user.JoinPath(sourcePath)
 	if err != nil {
@@ -1638,14 +1639,14 @@ func rehashSeedFile(c *gin.Context, user *model.User, sourcePath string, pieceSi
 	if err != nil {
 		return out, err
 	}
-	obj, err := op.Get(c.Request.Context(), storage, actualPath)
+	obj, err := op.Get(ctx, storage, actualPath)
 	if err != nil || obj.IsDir() {
 		return out, fmt.Errorf("recalculate path must be a readable file: %s", sourcePath)
 	}
 	if obj.GetSize() < 0 || obj.GetSize() > maxTorrentGenFileSize {
 		return out, fmt.Errorf("recalculate file exceeds 1GB limit: %s", sourcePath)
 	}
-	link, _, err := op.Link(c.Request.Context(), storage, actualPath, model.LinkArgs{})
+	link, _, err := op.Link(ctx, storage, actualPath, model.LinkArgs{})
 	if err != nil {
 		return out, fmt.Errorf("storage cannot stream %s: %v", sourcePath, err)
 	}
@@ -1654,7 +1655,7 @@ func rehashSeedFile(c *gin.Context, user *model.User, sourcePath string, pieceSi
 	if err != nil {
 		return out, fmt.Errorf("storage cannot stream %s", sourcePath)
 	}
-	rc, err := rangeReader.RangeRead(c.Request.Context(), http_range.Range{Length: obj.GetSize()})
+	rc, err := rangeReader.RangeRead(ctx, http_range.Range{Length: obj.GetSize()})
 	if err != nil {
 		return out, err
 	}
@@ -1683,10 +1684,10 @@ func rehashSeedFile(c *gin.Context, user *model.User, sourcePath string, pieceSi
 }
 
 // UpdateSeed edits seed metadata and optionally recalculates hashes from server files.
-func UpdateSeed(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+func UpdateSeed(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
 	var req SeedUpdateReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.BindJSON(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -1780,7 +1781,7 @@ func UpdateSeed(c *gin.Context) {
 			if !ok {
 				continue
 			}
-			rehashed, rehashErr := rehashSeedFile(c, user, srcPath, pieceSize, casFormat)
+			rehashed, rehashErr := rehashSeedFile(ctx, c, user, srcPath, pieceSize, casFormat)
 			if rehashErr != nil {
 				common.ErrorResp(c, rehashErr, 400)
 				return
@@ -1819,7 +1820,7 @@ func UpdateSeed(c *gin.Context) {
 		common.ErrorResp(c, err, 400)
 		return
 	}
-	result := gin.H{"format": format, "seed_data": base64.StdEncoding.EncodeToString(data), "seed": seed}
+	result := hutils.H{"format": format, "seed_data": base64.StdEncoding.EncodeToString(data), "seed": seed}
 	outputPath := strings.TrimSpace(req.OutputPath)
 	if outputPath == "" {
 		outputPath = strings.TrimSpace(req.SavePath)
@@ -1840,8 +1841,8 @@ func UpdateSeed(c *gin.Context) {
 			common.ErrorResp(c, errs.PermissionDenied, 403)
 			return
 		}
-		fileStream := &stream.FileStream{Ctx: c.Request.Context(), Obj: &model.Object{Name: fileName, Size: int64(len(data)), Modified: time.Now()}, Reader: bytes.NewReader(data), Mimetype: "application/octet-stream"}
-		if putErr := fs.PutDirectly(c.Request.Context(), dstDir, fileStream); putErr != nil {
+		fileStream := &stream.FileStream{Ctx: ctx, Obj: &model.Object{Name: fileName, Size: int64(len(data)), Modified: time.Now()}, Reader: bytes.NewReader(data), Mimetype: "application/octet-stream"}
+		if putErr := fs.PutDirectly(ctx, dstDir, fileStream); putErr != nil {
 			common.ErrorResp(c, putErr, 500)
 			return
 		}
@@ -1856,11 +1857,10 @@ func UpdateSeed(c *gin.Context) {
 
 // saveSeedFilesToPath saves selected seed files into one target directory.
 // progress 可为 nil；非 nil 时逐文件上报任务进度（任务本身只是展示载体）。
-func saveSeedFilesToPath(c *gin.Context, user *model.User, seed *torrent.Seed, req SeedQuickSaveReq, dstPath string, rapidOnly bool, allowOffline bool, progress *fs.SeedSaveTask) ([]gin.H, string, string, error) {
-	results := make([]gin.H, 0, len(seed.Files))
+func saveSeedFilesToPath(ctx context.Context, c *app.RequestContext, user *model.User, seed *torrent.Seed, req SeedQuickSaveReq, dstPath string, rapidOnly bool, allowOffline bool, progress *fs.SeedSaveTask) ([]hutils.H, string, string, error) {
+	results := make([]hutils.H, 0, len(seed.Files))
 	// 保存是同步进行的，只有把 IO 绑到任务上下文上，「取消」才能真正中断它；
 	// 没有任务载体时退回请求上下文（客户端断开即停止）。
-	ctx := c.Request.Context()
 	if progress != nil {
 		ctx = progress.Ctx()
 	}
@@ -1935,7 +1935,7 @@ func saveSeedFilesToPath(c *gin.Context, user *model.User, seed *torrent.Seed, r
 					var obj model.Obj
 					obj, rapidErr = rapidUploader.RapidUploadByHashes(ctx, dstDir, rapidReq, req.Overwrite)
 					if rapidErr == nil {
-						results = append(results, gin.H{"path": file.Path, "name": obj.GetName(), "method": "rapid_upload"})
+						results = append(results, hutils.H{"path": file.Path, "name": obj.GetName(), "method": "rapid_upload"})
 						continue
 					}
 				}
@@ -1951,12 +1951,12 @@ func saveSeedFilesToPath(c *gin.Context, user *model.User, seed *torrent.Seed, r
 			if rapidErr != nil {
 				reason = fmt.Sprintf("rapid upload failed: %v", rapidErr)
 			}
-			results = append(results, gin.H{"path": file.Path, "name": name, "method": "unavailable", "error": reason})
+			results = append(results, hutils.H{"path": file.Path, "name": name, "method": "unavailable", "error": reason})
 			// 账号当日流量用尽是账号级状态：同批其余文件必然同样失败，
 			// 一次性标完，不再逐个打服务端
 			if rapidErr != nil && errors.Is(rapidErr, errs.DailyFlowLimitExceeded) {
 				for _, rest := range pending[i+1:] {
-					results = append(results, gin.H{"path": rest.Path, "name": stdpath.Base(rest.Path), "method": "unavailable", "error": reason})
+					results = append(results, hutils.H{"path": rest.Path, "name": stdpath.Base(rest.Path), "method": "unavailable", "error": reason})
 				}
 				break
 			}
@@ -1964,12 +1964,12 @@ func saveSeedFilesToPath(c *gin.Context, user *model.User, seed *torrent.Seed, r
 		}
 		source := firstUsableSeedSource(file)
 		if source == "" {
-			results = append(results, gin.H{"path": file.Path, "name": name, "method": "unavailable", "error": "no usable source URL or compatible rapid-upload hashes"})
+			results = append(results, hutils.H{"path": file.Path, "name": name, "method": "unavailable", "error": "no usable source URL or compatible rapid-upload hashes"})
 			continue
 		}
 		if putURL || putURLResult {
 			if putErr := fs.PutURL(ctx, fullPath, name, source); putErr == nil {
-				results = append(results, gin.H{"path": file.Path, "name": name, "method": "put_url"})
+				results = append(results, hutils.H{"path": file.Path, "name": name, "method": "put_url"})
 				continue
 			}
 		}
@@ -1977,23 +1977,23 @@ func saveSeedFilesToPath(c *gin.Context, user *model.User, seed *torrent.Seed, r
 			return results, driverName, mountPath, err
 		}
 		if !allowOffline {
-			results = append(results, gin.H{"path": file.Path, "name": name, "method": "offline_download", "error": "transit requires a synchronous intermediate save (rapid upload or PutURL)"})
+			results = append(results, hutils.H{"path": file.Path, "name": name, "method": "offline_download", "error": "transit requires a synchronous intermediate save (rapid upload or PutURL)"})
 			continue
 		}
 		if !user.CanAddOfflineDownloadTasks() {
-			results = append(results, gin.H{"path": file.Path, "name": name, "method": "offline_download", "error": "offline download permission is required"})
+			results = append(results, hutils.H{"path": file.Path, "name": name, "method": "offline_download", "error": "offline download permission is required"})
 			continue
 		}
 		if req.Tool == "" {
-			results = append(results, gin.H{"path": file.Path, "name": name, "method": "offline_download", "error": "offline download tool is required"})
+			results = append(results, hutils.H{"path": file.Path, "name": name, "method": "offline_download", "error": "offline download tool is required"})
 			continue
 		}
 		t, addErr := tool.AddURL(ctx, &tool.AddURLArgs{URL: source, DstDirPath: fullPath, Tool: req.Tool, DeletePolicy: tool.DeletePolicy(req.DeletePolicy)})
 		if addErr != nil {
-			results = append(results, gin.H{"path": file.Path, "name": name, "method": "offline_download", "error": addErr.Error()})
+			results = append(results, hutils.H{"path": file.Path, "name": name, "method": "offline_download", "error": addErr.Error()})
 			continue
 		}
-		result := gin.H{"path": file.Path, "name": name, "method": "offline_download"}
+		result := hutils.H{"path": file.Path, "name": name, "method": "offline_download"}
 		if t != nil {
 			result["task"] = getTaskInfo(t)
 		}
@@ -2016,9 +2016,9 @@ func resolveSeedTransitPath(req SeedQuickSaveReq) string {
 }
 
 // transferSeedViaTransit first saves to an intermediate directory then relays to the final target.
-func transferSeedViaTransit(c *gin.Context, user *model.User, seed *torrent.Seed, req SeedQuickSaveReq, transitPath string) {
+func transferSeedViaTransit(ctx context.Context, c *app.RequestContext, user *model.User, seed *torrent.Seed, req SeedQuickSaveReq, transitPath string) {
 	// 中转保存同样是同步请求，挂一个展示用任务，让「秒传 → 转存」整个过程可见
-	progress := fs.NewSeedSaveTask(c.Request.Context(), user, "transfer seed "+seed.Name)
+	progress := fs.NewSeedSaveTask(ctx, user, "transfer seed "+seed.Name)
 	fail := func(err error, code int) {
 		progress.Finish(err)
 		common.ErrorResp(c, err, code)
@@ -2027,7 +2027,7 @@ func transferSeedViaTransit(c *gin.Context, user *model.User, seed *torrent.Seed
 		fail(errs.PermissionDenied, 403)
 		return
 	}
-	transitResults, _, _, err := saveSeedFilesToPath(c, user, seed, req, transitPath, false, false, progress)
+	transitResults, _, _, err := saveSeedFilesToPath(ctx, c, user, seed, req, transitPath, false, false, progress)
 	if err != nil {
 		fail(err, seedSaveErrorCode(err))
 		return
@@ -2051,7 +2051,7 @@ func transferSeedViaTransit(c *gin.Context, user *model.User, seed *torrent.Seed
 		fail(err, 403)
 		return
 	}
-	finalResults := make([]gin.H, 0, len(transitResults))
+	finalResults := make([]hutils.H, 0, len(transitResults))
 	relayTotal := len(transitResults)
 	// 逐个文件转存，失败不再中断整批；但要统计失败数，
 	// 否则任务页会把「部分文件没转过去」显示成成功
@@ -2074,7 +2074,7 @@ func transferSeedViaTransit(c *gin.Context, user *model.User, seed *torrent.Seed
 		// Asynchronous offline downloads cannot be relayed synchronously.
 		if method == "offline_download" {
 			failed++
-			finalResults = append(finalResults, gin.H{"path": res["path"], "name": name, "method": "transfer", "error": "transit requires a synchronous intermediate save (rapid upload or PutURL)"})
+			finalResults = append(finalResults, hutils.H{"path": res["path"], "name": name, "method": "transfer", "error": "transit requires a synchronous intermediate save (rapid upload or PutURL)"})
 			continue
 		}
 		progress.Report(i+1, relayTotal, name, "transferring")
@@ -2086,10 +2086,10 @@ func transferSeedViaTransit(c *gin.Context, user *model.User, seed *torrent.Seed
 		}
 		if copyErr != nil {
 			failed++
-			finalResults = append(finalResults, gin.H{"path": res["path"], "name": name, "method": "transfer", "error": copyErr.Error()})
+			finalResults = append(finalResults, hutils.H{"path": res["path"], "name": name, "method": "transfer", "error": copyErr.Error()})
 			continue
 		}
-		finalResults = append(finalResults, gin.H{"path": res["path"], "name": name, "method": "transfer"})
+		finalResults = append(finalResults, hutils.H{"path": res["path"], "name": name, "method": "transfer"})
 	}
 	if failed > 0 {
 		// 任务状态按真实结果收尾（HTTP 仍返回逐文件结果，调用方可自行决定是否重试）
@@ -2097,7 +2097,7 @@ func transferSeedViaTransit(c *gin.Context, user *model.User, seed *torrent.Seed
 	} else {
 		progress.Finish(nil)
 	}
-	common.SuccessResp(c, gin.H{"results": finalResults})
+	common.SuccessResp(c, hutils.H{"results": finalResults})
 }
 
 // seedSaveErrorCode maps a save error to an HTTP status code.
@@ -2117,8 +2117,8 @@ func seedSaveErrorCode(err error) int {
 }
 
 // checkSeedShareValidity reports whether each openlist-share source still resolves to a valid sharing.
-func checkSeedShareValidity(seed *torrent.Seed) gin.H {
-	status := make(gin.H)
+func checkSeedShareValidity(seed *torrent.Seed) hutils.H {
+	status := make(hutils.H)
 	for _, file := range seed.Files {
 		for _, source := range file.Sources {
 			if source.Type != "openlist-share" || strings.TrimSpace(source.ShareID) == "" {
@@ -2139,7 +2139,7 @@ func checkSeedShareValidity(seed *torrent.Seed) gin.H {
 }
 
 // applyChannelUpdate reflects successful saves as channels and failed saves as missing channels.
-func applyChannelUpdate(seed *torrent.Seed, driverName, mountPath string, results []gin.H) {
+func applyChannelUpdate(seed *torrent.Seed, driverName, mountPath string, results []hutils.H) {
 	if driverName == "" {
 		return
 	}
@@ -2205,10 +2205,10 @@ func removeString(values []string, target string) []string {
 }
 
 // QuickSaveSeed imports selected files without downloading when the target supports it.
-func QuickSaveSeed(c *gin.Context) {
-	user := c.Request.Context().Value(conf.UserKey).(*model.User)
+func QuickSaveSeed(ctx context.Context, c *app.RequestContext) {
+	user := ctx.Value(conf.UserKey).(*model.User)
 	var req SeedQuickSaveReq
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.BindJSON(&req); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -2219,13 +2219,13 @@ func QuickSaveSeed(c *gin.Context) {
 	}
 	rapidOnly := strings.HasSuffix(c.FullPath(), "/rapid_upload")
 	if transitPath := resolveSeedTransitPath(req); transitPath != "" {
-		transferSeedViaTransit(c, user, seed, req, transitPath)
+		transferSeedViaTransit(ctx, c, user, seed, req, transitPath)
 		return
 	}
 	// 秒传/中转保存本身是同步请求，这里挂一个只在任务列表里展示进度的任务，
 	// 让用户能看到逐文件进度而不是干等 HTTP 响应。
-	progress := fs.NewSeedSaveTask(c.Request.Context(), user, "save seed "+seed.Name)
-	results, driverName, mountPath, err := saveSeedFilesToPath(c, user, seed, req, req.Path, rapidOnly, true, progress)
+	progress := fs.NewSeedSaveTask(ctx, user, "save seed "+seed.Name)
+	results, driverName, mountPath, err := saveSeedFilesToPath(ctx, c, user, seed, req, req.Path, rapidOnly, true, progress)
 	if err != nil {
 		progress.Finish(err)
 		common.ErrorResp(c, err, seedSaveErrorCode(err))
@@ -2236,7 +2236,7 @@ func QuickSaveSeed(c *gin.Context) {
 		progressErr = cancelErr
 	}
 	progress.Finish(progressErr)
-	resp := gin.H{"results": results}
+	resp := hutils.H{"results": results}
 	if req.UpdateChannel {
 		applyChannelUpdate(seed, driverName, mountPath, results)
 		if data, encodeErr := torrent.EncodeSeed(seed, format); encodeErr == nil {
@@ -2247,7 +2247,7 @@ func QuickSaveSeed(c *gin.Context) {
 	common.SuccessResp(c, resp)
 }
 
-func seedSaveResultsError(results []gin.H) error {
+func seedSaveResultsError(results []hutils.H) error {
 	failed := 0
 	for _, result := range results {
 		message, _ := result["error"].(string)
@@ -2362,8 +2362,8 @@ func seedTotalSize(seed *torrent.Seed) int64 {
 	return total
 }
 
-func seedDiagnostics(seed *torrent.Seed) gin.H {
-	return gin.H{
+func seedDiagnostics(seed *torrent.Seed) hutils.H {
+	return hutils.H{
 		"oss":     torrent.DiagnoseConversion(seed, "oss"),
 		"torrent": torrent.DiagnoseConversion(seed, "torrent"),
 		"cas":     torrent.DiagnoseConversion(seed, "cas"),
@@ -2375,16 +2375,16 @@ func seedDiagnostics(seed *torrent.Seed) gin.H {
 // 目标格式等于当前格式时直接标为可行：种子本身就是这个格式，不存在「转换」；
 // 而 DiagnoseConversion 是按文件 pieces 判断能否重新编码成整包 torrent 的，
 // 对本来就合法的 .torrent（pieces 跨文件、按文件拆不开）会误报不可转换。
-func seedConversionStates(seed *torrent.Seed, sourceFormat string) gin.H {
-	states := make(gin.H, 3)
+func seedConversionStates(seed *torrent.Seed, sourceFormat string) hutils.H {
+	states := make(hutils.H, 3)
 	source := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(sourceFormat), "."))
 	for _, format := range []string{"oss", "torrent", "cas"} {
 		if format == source {
-			states[format] = gin.H{"feasible": true, "missing": []string{}}
+			states[format] = hutils.H{"feasible": true, "missing": []string{}}
 			continue
 		}
 		missing := torrent.DiagnoseConversion(seed, format)
-		states[format] = gin.H{"feasible": len(missing) == 0, "missing": missing}
+		states[format] = hutils.H{"feasible": len(missing) == 0, "missing": missing}
 	}
 	return states
 }
