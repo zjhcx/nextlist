@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
+	"github.com/OpenListTeam/OpenList/v4/internal/net"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/aws/aws-sdk-go/aws"
 	"github.com/aws/aws-sdk-go/aws/credentials"
@@ -39,11 +41,18 @@ func (d *S3) initSession() error {
 		}
 		accessKeyID, secretAccessKey, sessionToken = credentialsTmp.AccessKeyId, credentialsTmp.SecretAccessKey, credentialsTmp.SessionToken
 	}
+	insecureSkipVerify := false
+	if conf.Conf != nil {
+		insecureSkipVerify = conf.Conf.TlsInsecureSkipVerify
+	}
 	cfg := &aws.Config{
 		Credentials:      credentials.NewStaticCredentials(accessKeyID, secretAccessKey, sessionToken),
 		Region:           &d.Region,
 		Endpoint:         &d.Endpoint,
 		S3ForcePathStyle: aws.Bool(d.ForcePathStyle),
+		HTTPClient: &http.Client{
+			Transport: net.NewOptimizedTransport(insecureSkipVerify),
+		},
 	}
 	d.Session, err = session.NewSession(cfg)
 	return err

@@ -4,10 +4,12 @@ import (
 	"crypto/hmac"
 	"crypto/sha1"
 	"encoding/hex"
-	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/OpenListTeam/OpenList/v4/drivers/base"
+	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 )
 
 type TmpTokenResponse struct {
@@ -27,7 +29,7 @@ type Credentials struct {
 
 func getCredentials(AccessKey, SecretKey string) (rst Credentials, err error) {
 	apiPath := "/auth/tmp_token.json"
-	reqBody, err := json.Marshal(map[string]interface{}{"channel": "OSS_FULL", "scopes": []string{"*"}})
+	reqBody, err := utils.Json.Marshal(map[string]interface{}{"channel": "OSS_FULL", "scopes": []string{"*"}})
 	if err != nil {
 		return rst, err
 	}
@@ -44,7 +46,10 @@ func getCredentials(AccessKey, SecretKey string) (rst Credentials, err error) {
 	}
 	req.Header.Add("Content-Type", "application/json")
 	req.Header.Add("Authorization", Authorization)
-	client := http.Client{}
+	client := base.HttpClient
+	if client == nil {
+		client = http.DefaultClient
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return rst, err
@@ -55,7 +60,7 @@ func getCredentials(AccessKey, SecretKey string) (rst Credentials, err error) {
 		return rst, err
 	}
 	var tmpTokenResp TmpTokenResponse
-	err = json.Unmarshal(ret, &tmpTokenResp)
+	err = utils.Json.Unmarshal(ret, &tmpTokenResp)
 	if err != nil {
 		return rst, err
 	}
