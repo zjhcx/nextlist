@@ -11,13 +11,12 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/OpenListTeam/OpenList/v4/server/middlewares"
 	"github.com/cloudwego/hertz/pkg/app"
-	"github.com/cloudwego/hertz/pkg/common/adaptor"
 	"github.com/cloudwego/hertz/pkg/common/utils"
 	"github.com/cloudwego/hertz/pkg/route"
 )
 
 func _pprof(g *route.RouterGroup) {
-	g.Any("/*name", adaptor.HertzHandler(http.DefaultServeMux))
+	g.Any("/*name", common.HertzHandler(http.DefaultServeMux))
 }
 
 func debug(g *route.RouterGroup) {

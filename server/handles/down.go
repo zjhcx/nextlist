@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	stdpath "path"
 	"slices"
 	"strings"
@@ -19,8 +20,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/cloudwego/hertz/pkg/app"
-	"github.com/cloudwego/hertz/pkg/common/adaptor"
-	log "github.com/sirupsen/logrus"
 )
 
 func shouldCountDownload(req *http.Request) bool {
@@ -29,6 +28,25 @@ func shouldCountDownload(req *http.Request) bool {
 	}
 	rangeHeader := strings.TrimSpace(req.Header.Get("Range"))
 	return rangeHeader == "" || strings.HasPrefix(rangeHeader, "bytes=0-")
+}
+
+func shouldCountDownloadHertz(c *app.RequestContext) bool {
+	if string(c.Request.Method()) != http.MethodGet {
+		return false
+	}
+	rangeHeader := strings.TrimSpace(string(c.GetHeader("Range")))
+	return rangeHeader == "" || strings.HasPrefix(rangeHeader, "bytes=0-")
+}
+
+func forwardedDirectLinkQuery(c *app.RequestContext) url.Values {
+	query := make(url.Values)
+	c.QueryArgs().VisitAll(func(key, value []byte) {
+		query.Add(string(key), string(value))
+	})
+	for _, v := range conf.SlicesMap[conf.IgnoreDirectLinkParams] {
+		query.Del(v)
+	}
+	return query
 }
 
 func Down(ctx context.Context, c *app.RequestContext) {
@@ -67,14 +85,11 @@ func Proxy(ctx context.Context, c *app.RequestContext) {
 	_, forceProxy := c.GetQuery("force")
 	if forceProxy || canProxy(storage, filename) {
 		if _, ok := c.GetQuery("d"); !ok {
-			if url := common.GenerateDownProxyURL(storage.GetStorage(), rawPath); url != "" {
-				if string(c.Request.Method()) == http.MethodGet {
-					rangeHeader := strings.TrimSpace(string(c.GetHeader("Range")))
-					if rangeHeader == "" || strings.HasPrefix(rangeHeader, "bytes=0-") {
-						db.RecordDownload(1, 0)
-					}
+			if downProxyURL := common.GenerateDownProxyURL(storage.GetStorage(), rawPath); downProxyURL != "" {
+				if shouldCountDownloadHertz(c) {
+					db.RecordDownload(1, 0)
 				}
-				c.Redirect(302, []byte(url))
+				c.Redirect(302, []byte(downProxyURL))
 				return
 			}
 		}
@@ -99,76 +114,56 @@ func redirect(c *app.RequestContext, link *model.Link) {
 	c.Header("Referrer-Policy", "no-referrer")
 	c.Header("Cache-Control", "max-age=0, no-cache, no-store, must-revalidate")
 	if setting.GetBool(conf.ForwardDirectLinkParams) {
-		req, reqErr := adaptor.GetCompatRequest(&c.Request)
-		if reqErr == nil {
-			query := req.URL.Query()
-			for _, v := range conf.SlicesMap[conf.IgnoreDirectLinkParams] {
-				query.Del(v)
-			}
-			link.URL, err = utils.InjectQuery(link.URL, query)
-			if err != nil {
-				common.ErrorPage(c, err, 500)
-				return
-			}
+		link.URL, err = utils.InjectQuery(link.URL, forwardedDirectLinkQuery(c))
+		if err != nil {
+			common.ErrorPage(c, err, 500)
+			return
 		}
 	}
-	if string(c.Request.Method()) == http.MethodGet {
-		rangeHeader := strings.TrimSpace(string(c.GetHeader("Range")))
-		if rangeHeader == "" || strings.HasPrefix(rangeHeader, "bytes=0-") {
-			db.RecordDownload(1, 0)
-		}
+	if shouldCountDownloadHertz(c) {
+		db.RecordDownload(1, 0)
 	}
 	c.Redirect(302, []byte(link.URL))
 }
 
 func proxy(ctx context.Context, c *app.RequestContext, link *model.Link, file model.Obj, proxyRange bool) {
-	defer link.Close()
 	var err error
 	if link.URL != "" && setting.GetBool(conf.ForwardDirectLinkParams) {
-		req, reqErr := adaptor.GetCompatRequest(&c.Request)
-		if reqErr == nil {
-			query := req.URL.Query()
-			for _, v := range conf.SlicesMap[conf.IgnoreDirectLinkParams] {
-				query.Del(v)
-			}
-			link.URL, err = utils.InjectQuery(link.URL, query)
-			if err != nil {
-				common.ErrorPage(c, err, 500)
-				return
-			}
+		link.URL, err = utils.InjectQuery(link.URL, forwardedDirectLinkQuery(c))
+		if err != nil {
+			link.Close()
+			common.ErrorPage(c, err, 500)
+			return
 		}
 	}
 	if proxyRange {
 		link = common.ProxyRange(ctx, link, file.GetSize())
 	}
 
-	var proxyErr error
-	var written bool
-	var writtenBytes int64
+	countDownload := shouldCountDownloadHertz(c)
+	isGET := string(c.Request.Method()) == http.MethodGet
 
-	common.HertzServeHTTP(ctx, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ww := &common.WrittenResponseWriter{ResponseWriter: w}
-		proxyErr = common.Proxy(ww, r, link, file)
-		written = ww.IsWritten()
-		writtenBytes = ww.BytesWritten()
-		if r.Method == http.MethodGet && written {
+	streaming, err := common.ProxyHertz(ctx, c, link, file, func(writtenBytes int64) {
+		link.Close()
+		if isGET && writtenBytes > 0 {
 			var count int64
-			if shouldCountDownload(r) {
+			if countDownload {
 				count = 1
 			}
 			db.RecordDownload(count, writtenBytes)
 		}
-		if proxyErr != nil && !written {
-			if statusCode, ok := errs.UnwrapOrSelf(proxyErr).(net.HttpStatusCodeError); ok {
-				http.Error(w, proxyErr.Error(), int(statusCode))
-			} else {
-				http.Error(w, proxyErr.Error(), http.StatusInternalServerError)
-			}
-		}
-	}))
-
-	if proxyErr != nil && written {
-		log.Errorf("%s %s local proxy error: %+v", string(c.Request.Method()), string(c.URI().Path()), proxyErr)
+	})
+	if streaming {
+		return
+	}
+	link.Close()
+	if err == nil {
+		return
+	}
+	if statusCode, ok := errs.UnwrapOrSelf(err).(net.HttpStatusCodeError); ok {
+		common.ErrorPage(c, err, int(statusCode), true)
+	} else {
+		common.ErrorPage(c, err, 500, true)
 	}
 }
 
