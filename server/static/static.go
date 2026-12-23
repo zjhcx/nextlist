@@ -10,9 +10,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	stdpath "path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
@@ -21,7 +24,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/public"
 	"github.com/cloudwego/hertz/pkg/app"
-	"github.com/cloudwego/hertz/pkg/common/adaptor"
 	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 	"github.com/cloudwego/hertz/pkg/route"
 )
@@ -218,6 +220,58 @@ func ManifestJSON(ctx context.Context, c *app.RequestContext) {
 	c.Data(http.StatusOK, "application/json", data)
 }
 
+func serveStaticFileFS(sub fs.FS) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		rawPath := strings.TrimPrefix(stdpath.Clean("/"+c.Param("filepath")), "/")
+		if rawPath == "" || rawPath == "." || strings.HasPrefix(rawPath, "..") {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		f, err := sub.Open(rawPath)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				c.Status(http.StatusNotFound)
+				return
+			}
+			c.Status(http.StatusInternalServerError)
+			return
+		}
+		info, err := f.Stat()
+		if err != nil || info.IsDir() {
+			_ = f.Close()
+			c.Status(http.StatusNotFound)
+			return
+		}
+
+		c.Header("Cache-Control", "public, max-age=15552000")
+		modTime := info.ModTime().UTC()
+		if !modTime.IsZero() && !modTime.Equal(time.Unix(0, 0).UTC()) {
+			c.Header("Last-Modified", modTime.Format(http.TimeFormat))
+			if ims := string(c.GetHeader("If-Modified-Since")); ims != "" {
+				if t, parseErr := http.ParseTime(ims); parseErr == nil && !modTime.Truncate(time.Second).After(t.UTC()) {
+					_ = f.Close()
+					c.Response.Header.SetStatusCode(http.StatusNotModified)
+					c.Response.SkipBody = true
+					return
+				}
+			}
+		}
+
+		size := info.Size()
+		contentType := utils.GetMimeType(info.Name())
+		c.Response.Header.Set("Content-Type", contentType)
+		c.Response.Header.Set("Content-Length", strconv.FormatInt(size, 10))
+		c.Response.Header.SetStatusCode(http.StatusOK)
+
+		if string(c.Request.Method()) == http.MethodHead {
+			_ = f.Close()
+			c.Response.SkipBody = true
+			return
+		}
+		c.Response.SetBodyStream(f, int(size))
+	}
+}
+
 func Static(r *route.RouterGroup, noRoute func(handlers ...app.HandlerFunc)) {
 	utils.Log.Debug("Setting up static routes...")
 	siteConfig := getSiteConfig()
@@ -233,12 +287,7 @@ func Static(r *route.RouterGroup, noRoute func(handlers ...app.HandlerFunc)) {
 				utils.Log.Fatalf("can't find folder: %s", folder)
 			}
 			utils.Log.Debugf("Setting up route for folder: %s", folder)
-			prefix := fmt.Sprintf("/%s/", folder)
-			h := adaptor.HertzHandler(http.StripPrefix(prefix, http.FileServer(http.FS(sub))))
-			fsHandler := func(ctx context.Context, c *app.RequestContext) {
-				c.Header("Cache-Control", "public, max-age=15552000")
-				h(ctx, c)
-			}
+			fsHandler := serveStaticFileFS(sub)
 			r.GET(fmt.Sprintf("/%s/*filepath", folder), fsHandler)
 			r.HEAD(fmt.Sprintf("/%s/*filepath", folder), fsHandler)
 		}

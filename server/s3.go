@@ -9,7 +9,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/OpenListTeam/OpenList/v4/server/s3"
 	"github.com/cloudwego/hertz/pkg/app"
-	"github.com/cloudwego/hertz/pkg/common/adaptor"
 	"github.com/cloudwego/hertz/pkg/route"
 )
 
@@ -32,11 +31,11 @@ func S3(g *route.RouterGroup) {
 	g.Any("/*path", func(ctx context.Context, c *app.RequestContext) {
 		adjustedPath := strings.TrimPrefix(string(c.URI().Path()), prefix)
 		c.URI().SetPath(adjustedPath)
-		adaptor.HertzHandler(h)(ctx, c)
+		common.HertzServeHTTP(ctx, c, h)
 	})
 }
 
 func S3Server(g *route.RouterGroup) {
 	h, _ := s3.NewServer(context.Background())
-	g.Any("/*path", adaptor.HertzHandler(h))
+	g.Any("/*path", common.HertzHandler(h))
 }
