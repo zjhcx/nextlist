@@ -77,6 +77,7 @@ type SWRCacheStats struct {
 	Hits               int64
 	StaleHits          int64
 	Misses             int64
+	NotModifiedHits    int64
 	SingleflightShared int64
 	BgRefreshes        int64
 	BgRefreshErrors    int64
@@ -86,6 +87,7 @@ type SWRCacheStats struct {
 
 type swrEntry[T any] struct {
 	data       T
+	etag       string
 	freshUntil time.Time
 	staleUntil time.Time
 	gen        uint64
@@ -114,6 +116,7 @@ type SWRCache[T any] struct {
 	hits               atomic.Int64
 	staleHits          atomic.Int64
 	misses             atomic.Int64
+	notModifiedHits    atomic.Int64
 	singleflightShared atomic.Int64
 	bgRefreshes        atomic.Int64
 	bgRefreshErrors    atomic.Int64
@@ -242,6 +245,63 @@ func (c *SWRCache[T]) GetState(key string) (T, LookupState) {
 	return *new(T), CacheMiss
 }
 
+// SetWithETag stores value and its ETag with explicit fresh and stale durations.
+// If ttl <= 0, the entry is not cached (and any existing entry is deleted).
+func (c *SWRCache[T]) SetWithETag(key string, value T, etag string, ttl, staleTTL time.Duration) {
+	if ttl <= 0 {
+		c.Delete(key)
+		return
+	}
+	if staleTTL < 0 {
+		staleTTL = 0
+	}
+	now := c.now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	gen := c.currentGenLocked(key)
+	c.entries[key] = &swrEntry[T]{
+		data:       value,
+		etag:       etag,
+		freshUntil: now.Add(ttl),
+		staleUntil: now.Add(ttl + staleTTL),
+		gen:        gen,
+	}
+}
+
+// GetStateWithETag inspects the cache for key and returns its value, ETag, and freshness state.
+func (c *SWRCache[T]) GetStateWithETag(key string) (T, string, LookupState) {
+	now := c.now()
+	c.mu.RLock()
+	entry, exists := c.entries[key]
+	c.mu.RUnlock()
+	if !exists {
+		return *new(T), "", CacheMiss
+	}
+	if now.Before(entry.freshUntil) {
+		return entry.data, entry.etag, CacheFresh
+	}
+	if now.Before(entry.staleUntil) {
+		return entry.data, entry.etag, CacheStale
+	}
+	c.mu.Lock()
+	if c.entries[key] == entry {
+		delete(c.entries, key)
+	}
+	c.mu.Unlock()
+	return *new(T), "", CacheMiss
+}
+
+// GetETag returns the cached ETag and freshness state for key.
+func (c *SWRCache[T]) GetETag(key string) (string, LookupState) {
+	_, etag, state := c.GetStateWithETag(key)
+	return etag, state
+}
+
+// RecordNotModified increments the 304 Not Modified hit counter.
+func (c *SWRCache[T]) RecordNotModified() {
+	c.notModifiedHits.Add(1)
+}
+
 // Get returns a fresh entry only.
 func (c *SWRCache[T]) Get(key string) (T, bool) {
 	val, state := c.GetState(key)
@@ -250,6 +310,16 @@ func (c *SWRCache[T]) Get(key string) (T, bool) {
 		return val, true
 	}
 	return *new(T), false
+}
+
+// GetWithETag returns a fresh entry and its ETag.
+func (c *SWRCache[T]) GetWithETag(key string) (T, string, bool) {
+	val, etag, state := c.GetStateWithETag(key)
+	if state == CacheFresh {
+		c.hits.Add(1)
+		return val, etag, true
+	}
+	return *new(T), "", false
 }
 
 // GetOrLoad implements Singleflight + SWR + bounded concurrency:
@@ -459,6 +529,7 @@ func (c *SWRCache[T]) Stats() SWRCacheStats {
 		Hits:               c.hits.Load(),
 		StaleHits:          c.staleHits.Load(),
 		Misses:             c.misses.Load(),
+		NotModifiedHits:    c.notModifiedHits.Load(),
 		SingleflightShared: c.singleflightShared.Load(),
 		BgRefreshes:        c.bgRefreshes.Load(),
 		BgRefreshErrors:    c.bgRefreshErrors.Load(),
