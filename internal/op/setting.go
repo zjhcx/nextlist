@@ -37,7 +37,7 @@ func SettingCacheUpdate() {
 
 func GetPublicSettingsMap() map[string]string {
 	items, _ := GetPublicSettingItems()
-	pSettings := make(map[string]string)
+	pSettings := make(map[string]string, len(items))
 	for _, item := range items {
 		pSettings[item.Key] = item.Value
 	}
@@ -46,7 +46,7 @@ func GetPublicSettingsMap() map[string]string {
 
 func GetSettingsMap() map[string]string {
 	items, _ := GetSettingItems()
-	settings := make(map[string]string)
+	settings := make(map[string]string, len(items))
 	for _, item := range items {
 		settings[item.Key] = item.Value
 	}
