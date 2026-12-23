@@ -61,7 +61,7 @@ jobs:
     needs: [prerelease, frontend]
     strategy:
       matrix:
-        target-platform: [ '', 'android', 'freebsd', 'linux_musl', 'linux_musl_arm' ]
+        target-platform: [ '', 'linux_musl', 'linux_musl_arm' ]
     name: Release ${{ matrix.target-platform && format('{0} ', matrix.target-platform) || '' }}
     runs-on: ubuntu-latest
     steps:
