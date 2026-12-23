@@ -9,20 +9,54 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
+	log "github.com/sirupsen/logrus"
 )
 
 type CacheManager struct {
-	dirCache     *cache.KeyedCache[*directoryCache]       // Cache for directory listings
-	linkCache    *cache.TypedCache[*objWithLink]          // Cache for file links
+	mu           sync.RWMutex
+	ttlPolicy    cache.TTLPolicy
+	dirCache     *cache.SWRCache[*directoryCache]         // SWR cache for directory listings
+	objMetaCache *cache.SWRCache[model.Obj]               // SWR cache for object metadata (driver.Getter)
+	linkCache    *cache.TypedCache[*objWithLink]          // Cache for file download links
+	deleteCache  *cache.SWRCache[struct{}]                // Tombstone cache for recently deleted paths
+	linkSem      chan struct{}                            // Concurrency limit for external storage.Link calls
 	userCache    *cache.KeyedCache[*model.User]           // Cache for user data
 	settingCache *cache.KeyedCache[any]                   // Cache for settings
 	detailCache  *cache.KeyedCache[*model.StorageDetails] // Cache for storage details
 }
 
 func NewCacheManager() *CacheManager {
+	policy := cache.DefaultTTLPolicy()
+	var linkSem chan struct{}
+	if policy.MaxConcurrency > 0 {
+		linkSem = make(chan struct{}, policy.MaxConcurrency)
+	}
 	return &CacheManager{
-		dirCache:     cache.NewKeyedCache[*directoryCache](time.Minute * 5),
-		linkCache:    cache.NewTypedCache[*objWithLink](time.Minute * 30),
+		ttlPolicy: policy,
+		dirCache: cache.NewSWRCache[*directoryCache](cache.SWROptions{
+			TTL:            policy.ListTTL,
+			StaleTTL:       policy.ListStaleTTL,
+			MaxConcurrency: policy.MaxConcurrency,
+			RefreshTimeout: policy.RefreshTimeout,
+			OnRefreshError: func(key string, err error) {
+				log.Debugf("dir cache background refresh failed for %s: %v", key, err)
+			},
+		}),
+		objMetaCache: cache.NewSWRCache[model.Obj](cache.SWROptions{
+			TTL:            policy.MetaTTL,
+			StaleTTL:       policy.MetaStaleTTL,
+			MaxConcurrency: policy.MaxConcurrency,
+			RefreshTimeout: policy.RefreshTimeout,
+			OnRefreshError: func(key string, err error) {
+				log.Debugf("meta cache background refresh failed for %s: %v", key, err)
+			},
+		}),
+		linkCache: cache.NewTypedCache[*objWithLink](policy.LinkTTL),
+		deleteCache: cache.NewSWRCache[struct{}](cache.SWROptions{
+			TTL:      policy.DeleteTTL,
+			StaleTTL: 0,
+		}),
+		linkSem:      linkSem,
 		userCache:    cache.NewKeyedCache[*model.User](time.Hour),
 		settingCache: cache.NewKeyedCache[any](time.Hour),
 		detailCache:  cache.NewKeyedCache[*model.StorageDetails](time.Minute * 30),
@@ -32,18 +66,73 @@ func NewCacheManager() *CacheManager {
 // global instance
 var Cache = NewCacheManager()
 
+// GetTTLPolicy returns a copy of the active cache TTL policy.
+func (cm *CacheManager) GetTTLPolicy() cache.TTLPolicy {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+	return cm.ttlPolicy
+}
+
+// SetTTLPolicy updates the TTL policy used for subsequent list, metadata,
+// download link, and delete tombstone entries.
+func (cm *CacheManager) SetTTLPolicy(policy cache.TTLPolicy) {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	cm.ttlPolicy = policy
+}
+
+// Stats returns snapshot counters for the SWR caches (list, meta, delete).
+func (cm *CacheManager) Stats() map[string]cache.SWRCacheStats {
+	return map[string]cache.SWRCacheStats{
+		"list":   cm.dirCache.Stats(),
+		"meta":   cm.objMetaCache.Stats(),
+		"delete": cm.deleteCache.Stats(),
+	}
+}
+
 func Key(storage driver.Driver, path string) string {
 	return utils.GetFullPath(storage.GetStorage().MountPath, path)
 }
 
-// recursively delete directory and its children from dirCache
+// MarkDeleted records a delete tombstone and invalidates cached list/meta/link
+// entries for the deleted path (and subtree for directories).
+func (cm *CacheManager) MarkDeleted(storage driver.Driver, path string) {
+	key := Key(storage, path)
+	policy := cm.GetTTLPolicy()
+	cm.deleteCache.SetWithTTL(key, struct{}{}, policy.DeleteTTL, 0)
+	cm.objMetaCache.DeletePrefix(key)
+	cm.linkCache.DeleteKey(key)
+}
+
+// IsDeleted reports whether path has an active delete tombstone.
+func (cm *CacheManager) IsDeleted(storage driver.Driver, path string) bool {
+	if storage.Config().NoCache {
+		return false
+	}
+	_, ok := cm.deleteCache.Get(Key(storage, path))
+	return ok
+}
+
+// ClearDeleted removes any active delete tombstone for path.
+func (cm *CacheManager) ClearDeleted(storage driver.Driver, path string) {
+	cm.deleteCache.Delete(Key(storage, path))
+}
+
+// InvalidateMeta removes cached object metadata for path.
+func (cm *CacheManager) InvalidateMeta(storage driver.Driver, path string) {
+	cm.objMetaCache.Delete(Key(storage, path))
+}
+
+// recursively delete directory and its children from dirCache, objMetaCache, and linkCache
 func (cm *CacheManager) DeleteDirectoryTree(storage driver.Driver, dirPath string) {
 	if storage.Config().NoCache {
 		return
 	}
 	cm.deleteDirectoryTree(Key(storage, dirPath))
 }
+
 func (cm *CacheManager) deleteDirectoryTree(key string) {
+	cm.objMetaCache.DeletePrefix(key)
 	if dirCache, exists := cm.dirCache.Pop(key); exists {
 		for _, obj := range dirCache.objs {
 			if obj.IsDir() {
@@ -60,7 +149,9 @@ func (cm *CacheManager) DeleteDirectory(storage driver.Driver, dirPath string) {
 	if storage.Config().NoCache {
 		return
 	}
-	cm.dirCache.Delete(Key(storage, dirPath))
+	key := Key(storage, dirPath)
+	cm.dirCache.Delete(key)
+	cm.objMetaCache.Delete(key)
 }
 
 // remove object from dirCache.
@@ -68,18 +159,20 @@ func (cm *CacheManager) DeleteDirectory(storage driver.Driver, dirPath string) {
 // if it's a file, remove its link from linkCache.
 func (cm *CacheManager) removeDirectoryObject(storage driver.Driver, dirPath string, obj model.Obj) {
 	key := Key(storage, dirPath)
+	objKey := stdpath.Join(key, obj.GetName())
+	cm.objMetaCache.DeletePrefix(objKey)
 	if !obj.IsDir() {
-		cm.linkCache.DeleteKey(stdpath.Join(key, obj.GetName()))
+		cm.linkCache.DeleteKey(objKey)
 	}
 
 	if storage.Config().NoCache {
 		return
 	}
-	if cache, exist := cm.dirCache.Get(key); exist {
+	if dirCache, exist := cm.dirCache.Get(key); exist {
 		if obj.IsDir() {
-			cm.deleteDirectoryTree(stdpath.Join(key, obj.GetName()))
+			cm.deleteDirectoryTree(objKey)
 		}
-		cache.RemoveObject(obj.GetName())
+		dirCache.RemoveObject(obj.GetName())
 	}
 }
 
@@ -147,7 +240,9 @@ func (cm *CacheManager) InvalidateStorageDetails(storage driver.Driver) {
 // clears all caches
 func (cm *CacheManager) ClearAll() {
 	cm.dirCache.Clear()
+	cm.objMetaCache.Clear()
 	cm.linkCache.Clear()
+	cm.deleteCache.Clear()
 	cm.userCache.Clear()
 	cm.settingCache.Clear()
 	cm.detailCache.Clear()

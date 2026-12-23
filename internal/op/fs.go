@@ -10,6 +10,7 @@ import (
 
 	"errors"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/cache"
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
@@ -24,6 +25,39 @@ import (
 
 var listG singleflight.Group[[]model.Obj]
 
+func resolveListCacheTTL(storage driver.Driver, path string) (ttl, staleTTL time.Duration) {
+	policy := Cache.GetTTLPolicy()
+	ttlMinutes := storage.GetStorage().CacheExpiration
+	if ttlMinutes > 0 {
+		ttl = time.Minute * time.Duration(ttlMinutes)
+	} else {
+		ttl = policy.ListTTL
+	}
+	staleTTL = policy.ListStaleTTL
+
+	customCachePolicies := storage.GetStorage().CustomCachePolicies
+	if len(customCachePolicies) > 0 {
+		for configPolicy := range strings.SplitSeq(customCachePolicies, "\n") {
+			pattern, ttlstr, ok := strings.Cut(strings.TrimSpace(configPolicy), ":")
+			if !ok {
+				log.Warnf("Malformed custom cache policy entry: %s in storage %s for path %s. Expected format: pattern:ttl", configPolicy, storage.GetStorage().MountPath, path)
+				continue
+			}
+			if match, err1 := doublestar.Match(pattern, path); err1 != nil {
+				log.Warnf("Invalid glob pattern in custom cache policy: %s, error: %v", pattern, err1)
+				continue
+			} else if !match {
+				continue
+			}
+			if configTtl, err1 := strconv.ParseInt(ttlstr, 10, 64); err1 == nil {
+				ttl = time.Minute * time.Duration(configTtl)
+				break
+			}
+		}
+	}
+	return ttl, staleTTL
+}
+
 // List files in storage, not contains virtual file
 func List(ctx context.Context, storage driver.Driver, path string, args model.ListArgs) ([]model.Obj, error) {
 	return list(ctx, storage, path, args, nil)
@@ -36,17 +70,54 @@ func list(ctx context.Context, storage driver.Driver, path string, args model.Li
 	path = utils.FixAndCleanPath(path)
 	log.Debugf("op.List %s", path)
 	key := Key(storage, path)
-	if !args.Refresh {
-		if dirCache, exists := Cache.dirCache.Get(key); exists {
-			log.Debugf("use cache when list %s", path)
-			objs := dirCache.GetSortedObjects(storage)
-			if resultValidator != nil {
-				if err := resultValidator(objs); err == nil {
-					return objs, nil
-				}
-			} else {
+
+	loadDir := func(loadCtx context.Context) (*directoryCache, time.Duration, time.Duration, error) {
+		dir, err := GetUnwrap(loadCtx, storage, path)
+		if err != nil {
+			return nil, 0, 0, errs.Wrap(err, "failed get dir")
+		}
+		log.Debugf("list dir: %+v", dir)
+		if !dir.IsDir() {
+			return nil, 0, 0, errs.NotFolder
+		}
+		files, err := storage.List(loadCtx, dir, args)
+		if err != nil {
+			return nil, 0, 0, errs.Wrapf(err, "failed to list objs")
+		}
+		wrapObjsName(storage, files)
+		if storage.Config().LocalSort {
+			model.SortFiles(files, storage.GetStorage().OrderBy, storage.GetStorage().OrderDirection)
+		}
+		model.ExtractFolder(files, storage.GetStorage().ExtractFolder)
+
+		if !args.SkipHook {
+			go func(reqPath string, files []model.Obj) {
+				HandleObjsUpdateHook(context.WithoutCancel(loadCtx), reqPath, files)
+			}(utils.GetFullPath(storage.GetStorage().MountPath, path), files)
+		}
+
+		dc := newDirectoryCache(files)
+		if !storage.Config().NoCache {
+			if len(files) > 0 {
+				log.Debugf("set cache: %s => %+v", key, files)
+				ttl, staleTTL := resolveListCacheTTL(storage, path)
+				return dc, ttl, staleTTL, nil
+			}
+			log.Debugf("del cache: %s", key)
+			Cache.deleteDirectoryTree(key)
+		}
+		// Returning ttl <= 0 tells SWRCache not to persist empty/NoCache listings.
+		return dc, -1, 0, nil
+	}
+
+	if !args.Refresh && !storage.Config().NoCache {
+		if dc, err := Cache.dirCache.GetOrLoad(ctx, key, loadDir); err == nil {
+			objs := dc.GetSortedObjects(storage)
+			if resultValidator == nil || resultValidator(objs) == nil {
 				return objs, nil
 			}
+		} else if dc == nil {
+			return nil, err
 		}
 	}
 
@@ -55,69 +126,14 @@ func list(ctx context.Context, storage driver.Driver, path string, args model.Li
 		flightKey += ":" + strconv.Quote(base.String())
 	}
 	objs, err, _ := listG.Do(flightKey, func() ([]model.Obj, error) {
-		dir, err := GetUnwrap(ctx, storage, path)
+		dc, ttl, staleTTL, err := loadDir(ctx)
 		if err != nil {
-			return nil, errs.Wrap(err, "failed get dir")
+			return nil, err
 		}
-		log.Debugf("list dir: %+v", dir)
-		if !dir.IsDir() {
-			return nil, errs.NotFolder
+		if !storage.Config().NoCache && ttl > 0 {
+			Cache.dirCache.SetWithTTL(key, dc, ttl, staleTTL)
 		}
-		files, err := storage.List(ctx, dir, args)
-		if err != nil {
-			return nil, errs.Wrapf(err, "failed to list objs")
-		}
-		// warp obj name
-		wrapObjsName(storage, files)
-		// sort objs
-		if storage.Config().LocalSort {
-			model.SortFiles(files, storage.GetStorage().OrderBy, storage.GetStorage().OrderDirection)
-		}
-		model.ExtractFolder(files, storage.GetStorage().ExtractFolder)
-
-		if !args.SkipHook {
-			// call hooks
-			go func(reqPath string, files []model.Obj) {
-				HandleObjsUpdateHook(context.WithoutCancel(ctx), reqPath, files)
-			}(utils.GetFullPath(storage.GetStorage().MountPath, path), files)
-		}
-
-		if !storage.Config().NoCache {
-			if len(files) > 0 {
-				log.Debugf("set cache: %s => %+v", key, files)
-
-				ttl := storage.GetStorage().CacheExpiration
-
-				customCachePolicies := storage.GetStorage().CustomCachePolicies
-				if len(customCachePolicies) > 0 {
-					for configPolicy := range strings.SplitSeq(customCachePolicies, "\n") {
-						pattern, ttlstr, ok := strings.Cut(strings.TrimSpace(configPolicy), ":")
-						if !ok {
-							log.Warnf("Malformed custom cache policy entry: %s in storage %s for path %s. Expected format: pattern:ttl", configPolicy, storage.GetStorage().MountPath, path)
-							continue
-						}
-						if match, err1 := doublestar.Match(pattern, path); err1 != nil {
-							log.Warnf("Invalid glob pattern in custom cache policy: %s, error: %v", pattern, err1)
-							continue
-						} else if !match {
-							continue
-						}
-
-						if configTtl, err1 := strconv.ParseInt(ttlstr, 10, 64); err1 == nil {
-							ttl = int(configTtl)
-							break
-						}
-					}
-				}
-
-				duration := time.Minute * time.Duration(ttl)
-				Cache.dirCache.SetWithTTL(key, newDirectoryCache(files), duration)
-			} else {
-				log.Debugf("del cache: %s", key)
-				Cache.deleteDirectoryTree(key)
-			}
-		}
-		return files, nil
+		return dc.GetSortedObjects(storage), nil
 	})
 	if err != nil {
 		return nil, err
@@ -168,9 +184,15 @@ func Get(ctx context.Context, storage driver.Driver, path string, excludeTempObj
 		return nil, errors.New("please implement GetRooter or IRootPath or IRootId interface")
 	}
 
-	// try get from cache first
+	// short-circuit recently deleted paths without hitting upstream
+	if Cache.IsDeleted(storage, path) {
+		return nil, errs.ObjectNotFound
+	}
+
+	// try get from cache first (fresh or stale)
 	dir, name := stdpath.Split(path)
-	dirCache, dirCacheExists := Cache.dirCache.Get(Key(storage, dir))
+	dirCache, dirCacheState := Cache.dirCache.GetState(Key(storage, dir))
+	dirCacheExists := dirCacheState != cache.CacheMiss
 	refreshList := false
 	excludeTemp := utils.IsBool(excludeTempObj...)
 	if dirCacheExists {
@@ -186,13 +208,30 @@ func Get(ctx context.Context, storage driver.Driver, path string, excludeTempObj
 		}
 	}
 
-	// get the obj directly without list so that we can reduce the io
+	// get the obj directly without list using SWR metadata cache (Singleflight + async refresh + concurrency limit)
 	if g, ok := storage.(driver.Getter); ok {
-		obj, err := g.Get(ctx, path)
-		if err == nil {
-			return obj, nil
+		policy := Cache.GetTTLPolicy()
+		loadMeta := func(loadCtx context.Context) (model.Obj, time.Duration, time.Duration, error) {
+			obj, err := g.Get(loadCtx, path)
+			if err != nil {
+				return nil, 0, 0, err
+			}
+			return obj, policy.MetaTTL, policy.MetaStaleTTL, nil
 		}
-		if !errs.IsNotImplementError(err) && !errs.IsNotSupportError(err) {
+		var obj model.Obj
+		var err error
+		if storage.Config().NoCache {
+			obj, err = g.Get(ctx, path)
+		} else {
+			obj, err = Cache.objMetaCache.GetOrLoad(ctx, Key(storage, path), loadMeta)
+		}
+		if err == nil {
+			if excludeTemp && model.ObjHasMask(obj, model.Temp) {
+				refreshList = true
+			} else {
+				return obj, nil
+			}
+		} else if !errs.IsNotImplementError(err) && !errs.IsNotSupportError(err) {
 			return nil, errs.Wrap(err, "failed to get obj")
 		}
 	}
@@ -269,6 +308,14 @@ func Link(ctx context.Context, storage driver.Driver, path string, args model.Li
 			return nil, errs.NotFile
 		}
 
+		if Cache.linkSem != nil {
+			select {
+			case Cache.linkSem <- struct{}{}:
+				defer func() { <-Cache.linkSem }()
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
 		link, err := storage.Link(ctx, file, args)
 		if err != nil {
 			return nil, errs.Wrapf(err, "failed get link")
@@ -277,8 +324,13 @@ func Link(ctx context.Context, storage driver.Driver, path string, args model.Li
 		if err != nil {
 			return nil, err
 		}
+		policy := Cache.GetTTLPolicy()
 		if ol.policy.expiration != nil {
-			Cache.linkCache.SetTypeWithTTL(key, typeKey, ol, *ol.policy.expiration)
+			exp := *ol.policy.expiration
+			if policy.LinkTTL > 0 && exp > policy.LinkTTL {
+				exp = policy.LinkTTL
+			}
+			Cache.linkCache.SetTypeWithTTL(key, typeKey, ol, exp)
 		} else {
 			Cache.linkCache.SetTypeWithExpirable(key, typeKey, ol, &link.SyncClosers)
 		}
@@ -616,6 +668,7 @@ func Remove(ctx context.Context, storage driver.Driver, path string) error {
 		err = s.Remove(ctx, model.UnwrapObjName(rawObj))
 		if err == nil {
 			Cache.removeDirectoryObject(storage, dirPath, rawObj)
+			Cache.MarkDeleted(storage, path)
 		}
 	default:
 		return errs.NotImplement
