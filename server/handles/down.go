@@ -16,7 +16,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/net"
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
-	"github.com/OpenListTeam/OpenList/v4/internal/stream"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/cloudwego/hertz/pkg/app"
@@ -146,21 +145,9 @@ func proxy(ctx context.Context, c *app.RequestContext, link *model.Link, file mo
 	var proxyErr error
 	var written bool
 	var writtenBytes int64
-	downloadLimiter := common.GetDownloadLimiter(ctx)
 
-	adaptor.HertzHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		targetW := w
-		if downloadLimiter != nil {
-			targetW = &common.InterceptResponseWriter{
-				ResponseWriter: w,
-				Writer: &stream.RateLimitWriter{
-					Writer:  w,
-					Limiter: downloadLimiter,
-					Ctx:     r.Context(),
-				},
-			}
-		}
-		ww := &common.WrittenResponseWriter{ResponseWriter: targetW}
+	common.HertzServeHTTP(ctx, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ww := &common.WrittenResponseWriter{ResponseWriter: w}
 		proxyErr = common.Proxy(ww, r, link, file)
 		written = ww.IsWritten()
 		writtenBytes = ww.BytesWritten()
@@ -178,7 +165,7 @@ func proxy(ctx context.Context, c *app.RequestContext, link *model.Link, file mo
 				http.Error(w, proxyErr.Error(), http.StatusInternalServerError)
 			}
 		}
-	}))(ctx, c)
+	}))
 
 	if proxyErr != nil && written {
 		log.Errorf("%s %s local proxy error: %+v", string(c.Request.Method()), string(c.URI().Path()), proxyErr)
