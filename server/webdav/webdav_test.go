@@ -35,8 +35,11 @@ func TestLockRootHref(t *testing.T) {
 	}
 }
 
-func TestDeadPropsTransactionContextCancelDoesNotPoisonPool(t *testing.T) {
+func setupWebDAVDB(t testing.TB) *gorm.DB {
+	t.Helper()
 	tmpDir := t.TempDir()
+	old := conf.Conf
+	t.Cleanup(func() { conf.Conf = old })
 	conf.Conf = conf.DefaultConfig(tmpDir)
 	dbPath := filepath.Join(tmpDir, "data.db")
 	database, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
@@ -52,9 +55,71 @@ func TestDeadPropsTransactionContextCancelDoesNotPoisonPool(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 	db.Init(database)
+	return database
+}
 
+func countWebDAVQueries(t testing.TB) *int {
+	t.Helper()
+	database := setupWebDAVDB(t)
+	var queries int
+	if err := database.Callback().Query().After("gorm:query").Register("test:count_queries", func(*gorm.DB) {
+		queries++
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return &queries
+}
+
+func TestWebDAVAllpropSingleQuery(t *testing.T) {
+	queries := countWebDAVQueries(t)
+	row := model.WebDAVProperty{Path: "/dir", Namespace: "urn:test", Name: "label", Lang: "en", InnerXML: []byte("<b>one</b>")}
+	if err := db.GetDb().Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	label := xml.Name{Space: row.Namespace, Local: row.Name}
+	missing := xml.Name{Space: row.Namespace, Local: "missing"}
+	ctx := context.WithValue(t.Context(), conf.UserAgentKey, "webdav-test")
+	got, err := allprop(ctx, nil, row.Path, &model.Object{Name: "dir", IsFolder: true}, []xml.Name{label, missing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *queries != 1 {
+		t.Fatalf("got %d queries, want 1", *queries)
+	}
+	if len(got) != 2 || got[0].Status != 200 || got[1].Status != 404 || len(got[1].Props) != 1 || got[1].Props[0].XMLName != missing {
+		t.Fatalf("unexpected propstats: %#v", got)
+	}
+	var found int
+	for _, p := range got[0].Props {
+		if p.XMLName == label {
+			found++
+			if p.Lang != row.Lang || string(p.InnerXML) != string(row.InnerXML) {
+				t.Fatalf("unexpected custom property: %#v", p)
+			}
+		}
+	}
+	if found != 1 {
+		t.Fatalf("found %d copies of included property, want 1", found)
+	}
+}
+
+func BenchmarkWebDAVAllprop(b *testing.B) {
+	queries := countWebDAVQueries(b)
+	ctx := context.WithValue(b.Context(), conf.UserAgentKey, "webdav-test")
+	obj := &model.Object{Name: "dir", IsFolder: true}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := allprop(ctx, nil, "/dir", obj, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(float64(*queries)/float64(b.N), "queries/op")
+}
+
+func TestDeadPropsTransactionContextCancelDoesNotPoisonPool(t *testing.T) {
+	setupWebDAVDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	err = withDeadPropsTransaction(ctx, func(tx *gorm.DB) error {
+	err := withDeadPropsTransaction(ctx, func(tx *gorm.DB) error {
 		if err := tx.Create(&model.WebDAVProperty{
 			Path:      "/canceled",
 			Namespace: "urn:test",

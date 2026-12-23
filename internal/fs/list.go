@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path"
+	"slices"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
@@ -50,23 +51,43 @@ func list(ctx context.Context, path string, args *ListArgs) ([]model.Obj, error)
 }
 
 func filterReadableObjs(objs []model.Obj, user *model.User, reqPath string, parentMeta *model.Meta) ([]model.Obj, error) {
+	// Merge created a private slice. Compact it without touching op.List's
+	// shared directory snapshot or retaining discarded objects in the tail.
 	var result []model.Obj
-	for _, obj := range objs {
-		var meta *model.Meta
-		objPath := path.Join(reqPath, obj.GetName())
-		if obj.IsDir() {
-			var err error
-			meta, err = op.GetNearestMeta(objPath)
-			if err != nil && !errors.Is(err, errs.MetaNotFound) {
-				return result, err
+	unrestrictedFiles := user == nil || parentMeta == nil || len(parentMeta.ReadUsers) == 0
+	var paths [256]string
+	var isDir [len(paths)]bool
+	for chunk := range slices.Chunk(objs, len(paths)) {
+		dirs := paths[:0]
+		for i, obj := range chunk {
+			isDir[i] = obj.IsDir()
+			if isDir[i] {
+				dirs = append(dirs, path.Join(reqPath, obj.GetName()))
 			}
-		} else {
-			meta = parentMeta
 		}
-		if common.CanRead(user, meta, objPath) {
-			result = append(result, obj)
+		op.PrefetchMetas(dirs)
+		for i, obj := range chunk {
+			var objPath string
+			meta := parentMeta
+			if isDir[i] {
+				objPath, dirs = dirs[0], dirs[1:]
+				var err error
+				meta, err = op.GetNearestMeta(objPath)
+				if err != nil && !errors.Is(err, errs.MetaNotFound) {
+					return result, err
+				}
+			} else if !unrestrictedFiles {
+				objPath = path.Join(reqPath, obj.GetName())
+			}
+			if common.CanRead(user, meta, objPath) {
+				if result == nil {
+					result = objs[:0]
+				}
+				result = append(result, obj)
+			}
 		}
 	}
+	clear(objs[len(result):])
 	return result, nil
 }
 

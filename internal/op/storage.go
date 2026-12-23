@@ -1,10 +1,12 @@
 package op
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -386,9 +388,6 @@ func GetStorageVirtualFilesWithDetailsByPath(ctx context.Context, prefix string,
 		return getStorageVirtualFilesByPath(prefix, nil, filterByName)
 	}
 	return getStorageVirtualFilesByPath(prefix, func(d driver.Driver, obj model.Obj) model.Obj {
-		if _, ok := obj.(*model.ObjStorageDetails); ok {
-			return obj
-		}
 		ret := &model.ObjStorageDetails{
 			Obj:            obj,
 			StorageDetails: nil,
@@ -406,69 +405,78 @@ func GetStorageVirtualFilesWithDetailsByPath(ctx context.Context, prefix string,
 }
 
 func getStorageVirtualFilesByPath(prefix string, rootCallback func(driver.Driver, model.Obj) model.Obj, filterByName string) []model.Obj {
-	files := make([]model.Obj, 0)
-	storages := storagesMap.Values()
-	sort.Slice(storages, func(i, j int) bool {
-		if storages[i].GetStorage().Order == storages[j].GetStorage().Order {
-			return storages[i].GetStorage().MountPath < storages[j].GetStorage().MountPath
+	prefix = utils.PathAddSeparatorSuffix(prefix)
+	// Most lookups target one child or a directory with no nested mounts.
+	matches := make([]driver.Driver, 0, 1)
+	storagesMap.Range(func(mountPath string, d driver.Driver) bool {
+		rest, ok := strings.CutPrefix(utils.GetActualMountPath(mountPath), prefix)
+		if !ok || rest == "" {
+			return true
 		}
-		return storages[i].GetStorage().Order < storages[j].GetStorage().Order
+		if filterByName != "" {
+			if name, _, _ := strings.Cut(rest, "/"); name != filterByName {
+				return true
+			}
+		}
+		matches = append(matches, d)
+		return true
+	})
+	if len(matches) == 0 {
+		return []model.Obj{}
+	}
+	slices.SortFunc(matches, func(a, b driver.Driver) int {
+		sa, sb := a.GetStorage(), b.GetStorage()
+		if sa.Order != sb.Order {
+			return cmp.Compare(sa.Order, sb.Order)
+		}
+		return strings.Compare(sa.MountPath, sb.MountPath)
 	})
 
-	if !strings.HasSuffix(prefix, "/") {
-		prefix += "/"
-	}
-	set := make(map[string]int)
-	var wg sync.WaitGroup
-	for _, v := range storages {
-		// Exclude prefix itself and non prefix
-		p, found := strings.CutPrefix(utils.GetActualMountPath(v.GetStorage().MountPath), prefix)
-		if !found || p == "" {
-			continue
-		}
-		name, _, found := strings.Cut(p, "/")
-		if filterByName != "" && name != filterByName {
-			continue
-		}
-
-		if idx, ok := set[name]; ok {
-			if !found {
-				files[idx].(*model.Object).Mask = model.Locked | model.Virtual
-				if rootCallback != nil {
-					wg.Add(1)
-					go func() {
-						defer wg.Done()
-						files[idx] = rootCallback(v, files[idx])
-					}()
-				}
-			}
-			continue
-		}
-		set[name] = len(files)
-		obj := &model.Object{
-			Name:     name,
-			Modified: v.GetStorage().Modified,
-			IsFolder: true,
-		}
-		if !found {
-			idx := len(files)
-			obj.Mask = model.Locked | model.Virtual
-			files = append(files, obj)
-			if rootCallback != nil {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					files[idx] = rootCallback(v, files[idx])
-				}()
-			}
-		} else {
-			obj.Mask = model.ReadOnly | model.Virtual
-			files = append(files, obj)
-		}
-	}
+	files := make([]model.Obj, 0, len(matches))
+	seen := make(map[string]int, len(matches))
+	var roots []driver.Driver
 	if rootCallback != nil {
-		wg.Wait()
+		roots = make([]driver.Driver, len(matches))
 	}
+	for _, d := range matches {
+		s := d.GetStorage()
+		rest := strings.TrimPrefix(utils.GetActualMountPath(s.MountPath), prefix)
+		name, _, nested := strings.Cut(rest, "/")
+		i, found := seen[name]
+		if !found {
+			i = len(files)
+			seen[name] = i
+			files = append(files, &model.Object{
+				Name: name, Modified: s.Modified, IsFolder: true, Mask: model.ReadOnly | model.Virtual,
+			})
+		}
+		// A nested mount can determine the order and timestamp before the
+		// first direct mount supplies the mask and capacity for this name.
+		if !nested {
+			files[i].(*model.Object).Mask = model.Locked | model.Virtual
+			if rootCallback != nil && roots[i] == nil {
+				roots[i] = d
+			}
+		}
+	}
+	if rootCallback == nil {
+		return files
+	}
+	if len(files) == 1 {
+		if roots[0] != nil {
+			files[0] = rootCallback(roots[0], files[0])
+		}
+		return files
+	}
+	// Finalize the slice before dispatching one writer per direct mount.
+	var wg sync.WaitGroup
+	for i, d := range roots[:len(files)] {
+		if d != nil {
+			slot := &files[i]
+			wg.Go(func() { *slot = rootCallback(d, *slot) })
+		}
+	}
+	wg.Wait()
 	return files
 }
 

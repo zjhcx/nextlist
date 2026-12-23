@@ -11,7 +11,7 @@ import (
 
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
-	mapset "github.com/deckarep/golang-set/v2"
+	"github.com/OpenListTeam/OpenList/v4/internal/search/searcher"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -195,24 +195,16 @@ func (tqm *TaskQueueManager) executeTask(ctx context.Context, task *QueuedTask) 
 		return
 	}
 
-	// Calculate diff based on current index state
-	now := mapset.NewSet[string]()
-	for i := range currentObjs {
-		now.Add(currentObjs[i].GetName())
-	}
-	old := mapset.NewSet[string]()
+	names := make([]string, len(nodes))
 	for i := range nodes {
-		old.Add(nodes[i].Name)
+		names[i] = nodes[i].Name
 	}
-
-	toDelete := old.Difference(now)
-	toAdd := now.Difference(old)
-
-	// Collect paths to delete
+	removed, added := searcher.DiffNames(names, currentObjs)
 	var pathsToDelete []string
-	for i := range nodes {
-		if toDelete.Contains(nodes[i].Name) && !op.HasStorage(path.Join(parent, nodes[i].Name)) {
-			pathsToDelete = append(pathsToDelete, path.Join(parent, nodes[i].Name))
+	for _, name := range removed {
+		child := path.Join(parent, name)
+		if !op.HasStorage(child) {
+			pathsToDelete = append(pathsToDelete, child)
 		}
 	}
 
@@ -231,17 +223,9 @@ func (tqm *TaskQueueManager) executeTask(ctx context.Context, task *QueuedTask) 
 	}
 
 	// Collect objects to add
-	var nodesToAdd []model.SearchNode
-	for i := range currentObjs {
-		if toAdd.Contains(currentObjs[i].GetName()) {
-			log.Debugf("will add index: %s", path.Join(parent, currentObjs[i].GetName()))
-			nodesToAdd = append(nodesToAdd, model.SearchNode{
-				Parent: parent,
-				Name:   currentObjs[i].GetName(),
-				IsDir:  currentObjs[i].IsDir(),
-				Size:   currentObjs[i].GetSize(),
-			})
-		}
+	nodesToAdd := make([]model.SearchNode, len(added))
+	for i, obj := range added {
+		nodesToAdd[i] = model.SearchNode{Parent: parent, Name: obj.GetName(), IsDir: obj.IsDir(), Size: obj.GetSize()}
 	}
 
 	// Execute add

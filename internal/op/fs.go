@@ -90,14 +90,21 @@ func list(ctx context.Context, storage driver.Driver, path string, args model.Li
 		}
 		model.ExtractFolder(files, storage.GetStorage().ExtractFolder)
 
-		if !args.SkipHook {
+		noCache := storage.Config().NoCache
+		var dc *directoryCache
+		if noCache || len(files) == 0 {
+			// No persistent entry, so no directory ETag is consumed.
+			dc = &directoryCache{sorted: newDirectorySnapshot(files)}
+		} else {
+			dc = newDirectoryCache(files)
+		}
+		if !args.SkipHook && len(objsUpdateHooks) != 0 {
 			go func(reqPath string, files []model.Obj) {
 				HandleObjsUpdateHook(context.WithoutCancel(loadCtx), reqPath, files)
-			}(utils.GetFullPath(storage.GetStorage().MountPath, path), files)
+			}(key, dc.sorted.objs)
 		}
 
-		dc := newDirectoryCache(files)
-		if !storage.Config().NoCache {
+		if !noCache {
 			if len(files) > 0 {
 				log.Debugf("set cache: %s => %+v", key, files)
 				ttl, staleTTL := resolveListCacheTTL(storage, path)
@@ -196,15 +203,11 @@ func Get(ctx context.Context, storage driver.Driver, path string, excludeTempObj
 	refreshList := false
 	excludeTemp := utils.IsBool(excludeTempObj...)
 	if dirCacheExists {
-		files := dirCache.GetSortedObjects(storage)
-		for _, f := range files {
-			if f.GetName() == name {
-				if excludeTemp && model.ObjHasMask(f, model.Temp) {
-					refreshList = true
-					break
-				}
+		if f := dirCache.snapshot(storage).lookup(name); f != nil {
+			if !excludeTemp || !model.ObjHasMask(f, model.Temp) {
 				return f, nil
 			}
+			refreshList = true
 		}
 	}
 

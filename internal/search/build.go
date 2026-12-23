@@ -18,7 +18,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
 	"github.com/OpenListTeam/OpenList/v4/pkg/mq"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
-	mapset "github.com/deckarep/golang-set/v2"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -228,42 +227,41 @@ func Update(ctx context.Context, parent string, objs []model.Obj) {
 	unlock := lockUpdate(parent)
 	defer unlock()
 
-	nodes, err := instance.Get(ctx, parent)
+	var names []string
+	if cached, ok := instance.(interface {
+		IndexedNames(context.Context, string, []model.Obj) ([]string, bool, error)
+	}); ok {
+		var matched bool
+		names, matched, err = cached.IndexedNames(ctx, parent, objs)
+		if matched {
+			return
+		}
+	} else {
+		var nodes []model.SearchNode
+		nodes, err = instance.Get(ctx, parent)
+		names = make([]string, len(nodes))
+		for i := range nodes {
+			names[i] = nodes[i].Name
+		}
+	}
 	if err != nil {
 		log.Errorf("update search index error while get nodes: %+v", err)
 		return
 	}
-	now := mapset.NewSet[string]()
-	for i := range objs {
-		now.Add(objs[i].GetName())
-	}
-	old := mapset.NewSet[string]()
-	for i := range nodes {
-		old.Add(nodes[i].Name)
-	}
-	// delete data that no longer exists
-	toDelete := old.Difference(now)
-	toAdd := now.Difference(old)
-	for i := range nodes {
-		if toDelete.Contains(nodes[i].Name) && !op.HasStorage(path.Join(parent, nodes[i].Name)) {
-			log.Debugf("delete index: %s", path.Join(parent, nodes[i].Name))
-			err = instance.Del(ctx, path.Join(parent, nodes[i].Name))
-			if err != nil {
-				log.Errorf("update search index error while del old node: %+v", err)
-				return
-			}
+	removed, added := searcher.DiffNames(names, objs)
+	for _, name := range removed {
+		child := path.Join(parent, name)
+		if op.HasStorage(child) {
+			continue
+		}
+		if err := instance.Del(ctx, child); err != nil {
+			log.Errorf("update search index error while del old node: %+v", err)
+			return
 		}
 	}
-	// collect files and folders to add in batch
-	var toAddObjs []ObjWithParent
-	for i := range objs {
-		if toAdd.Contains(objs[i].GetName()) {
-			log.Debugf("add index: %s", path.Join(parent, objs[i].GetName()))
-			toAddObjs = append(toAddObjs, ObjWithParent{
-				Parent: parent,
-				Obj:    objs[i],
-			})
-		}
+	toAddObjs := make([]ObjWithParent, len(added))
+	for i, obj := range added {
+		toAddObjs[i] = ObjWithParent{Parent: parent, Obj: obj}
 	}
 	// batch index all files and folders at once
 	if len(toAddObjs) > 0 {
