@@ -2,7 +2,6 @@ package static
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -142,7 +141,7 @@ func UpdateIndex() {
 	for _, item := range publicSettings {
 		values[item.Key] = item.Value
 	}
-	payload, err := json.Marshal(values)
+	payload, err := utils.Json.Marshal(values)
 	if err != nil {
 		utils.Log.Errorf("Failed to encode public settings: %v", err)
 		return
@@ -212,7 +211,7 @@ func ManifestJSON(ctx context.Context, c *app.RequestContext) {
 
 	c.Header("Content-Type", "application/json")
 	c.Header("Cache-Control", "public, max-age=3600")
-	data, err := json.Marshal(manifest)
+	data, err := utils.Json.Marshal(manifest)
 	if err != nil {
 		utils.Log.Errorf("Failed to encode manifest.json: %v", err)
 		c.JSON(http.StatusInternalServerError, hutils.H{"error": "Failed to generate manifest"})

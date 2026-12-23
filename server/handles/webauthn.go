@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/authn"
@@ -14,6 +13,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
+	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/cloudwego/hertz/pkg/app"
 	hutils "github.com/cloudwego/hertz/pkg/common/utils"
@@ -53,7 +53,7 @@ func BeginAuthnLogin(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
-	val, err := json.Marshal(sessionData)
+	val, err := utils.Json.Marshal(sessionData)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
@@ -84,7 +84,7 @@ func FinishAuthnLogin(ctx context.Context, c *app.RequestContext) {
 	}
 
 	var sessionData webauthn.SessionData
-	if err := json.Unmarshal(sessionDataBytes, &sessionData); err != nil {
+	if err := utils.Json.Unmarshal(sessionDataBytes, &sessionData); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
@@ -157,7 +157,7 @@ func BeginAuthnRegistration(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
-	val, err := json.Marshal(sessionData)
+	val, err := utils.Json.Marshal(sessionData)
 	if err != nil {
 		common.ErrorResp(c, err, 400)
 		return
@@ -191,7 +191,7 @@ func FinishAuthnRegistration(ctx context.Context, c *app.RequestContext) {
 	}
 
 	var sessionData webauthn.SessionData
-	if err := json.Unmarshal(sessionDataBytes, &sessionData); err != nil {
+	if err := utils.Json.Unmarshal(sessionDataBytes, &sessionData); err != nil {
 		common.ErrorResp(c, err, 400)
 		return
 	}
