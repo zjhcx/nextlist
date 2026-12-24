@@ -3,9 +3,9 @@ package webdav
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	neturl "net/url"
-	"os"
 	"path"
 	"strings"
 	"sync"
@@ -17,7 +17,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/cron"
 	"github.com/OpenListTeam/OpenList/v4/pkg/gowebdav"
-	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 )
 
 type WebDav struct {
@@ -55,19 +54,25 @@ func (d *WebDav) Drop(ctx context.Context) error {
 }
 
 func (d *WebDav) List(ctx context.Context, dir model.Obj, args model.ListArgs) ([]model.Obj, error) {
-	files, err := d.requestClient(ctx).ReadDir(dir.GetPath())
+	dirPath := dir.GetPath()
+	files, err := d.requestClient(ctx).ReadDir(dirPath)
 	if err != nil {
 		return nil, err
 	}
-	return utils.SliceConvert(files, func(src os.FileInfo) (model.Obj, error) {
-		return &model.Object{
-			Path:     path.Join(dir.GetPath(), src.Name()),
-			Name:     src.Name(),
+	objs := make([]model.Object, len(files))
+	res := make([]model.Obj, len(files))
+	for i, src := range files {
+		name := src.Name()
+		objs[i] = model.Object{
+			Path:     path.Join(dirPath, name),
+			Name:     name,
 			Size:     src.Size(),
 			Modified: src.ModTime(),
 			IsFolder: src.IsDir(),
-		}, nil
-	})
+		}
+		res[i] = &objs[i]
+	}
+	return res, nil
 }
 
 func (d *WebDav) Link(ctx context.Context, file model.Obj, args model.LinkArgs) (*model.Link, error) {
@@ -84,6 +89,7 @@ func (d *WebDav) Link(ctx context.Context, file model.Obj, args model.LinkArgs) 
 		if err != nil {
 			return nil, err
 		}
+		_, _ = io.CopyN(io.Discard, res.RawResponse.Body, 4096)
 		_ = res.RawResponse.Body.Close()
 		if (res.StatusCode() == 302 || res.StatusCode() == 307 || res.StatusCode() == 308) && res.Header().Get("location") != "" {
 			origin, err := neturl.Parse(url)

@@ -142,16 +142,23 @@ func (d *Local) List(ctx context.Context, dir model.Obj, args model.ListArgs) ([
 	if err != nil {
 		return nil, err
 	}
+	objs := make([]model.ObjThumb, 0, len(rawFiles))
 	files := make([]model.Obj, 0, len(rawFiles))
 	for _, f := range rawFiles {
 		if d.ShowHidden || !isHidden(f, fullPath) {
-			files = append(files, d.FileInfoToObj(ctx, f, args.ReqPath, fullPath))
+			objs = append(objs, d.fileInfoToObjThumb(ctx, f, args.ReqPath, fullPath))
+			files = append(files, &objs[len(objs)-1])
 		}
 	}
 	return files, nil
 }
 
 func (d *Local) FileInfoToObj(ctx context.Context, f fs.FileInfo, reqPath string, fullPath string) model.Obj {
+	file := d.fileInfoToObjThumb(ctx, f, reqPath, fullPath)
+	return &file
+}
+
+func (d *Local) fileInfoToObjThumb(ctx context.Context, f fs.FileInfo, reqPath string, fullPath string) model.ObjThumb {
 	name := f.Name()
 	entryPath := filepath.Join(fullPath, name)
 	thumb := ""
@@ -177,7 +184,7 @@ func (d *Local) FileInfoToObj(ctx context.Context, f fs.FileInfo, reqPath string
 	}
 	ctime := fileBirthTime(entryPath)
 
-	file := model.ObjThumb{
+	return model.ObjThumb{
 		Object: model.Object{
 			Path:     entryPath,
 			Name:     name,
@@ -190,7 +197,6 @@ func (d *Local) FileInfoToObj(ctx context.Context, f fs.FileInfo, reqPath string
 			Thumbnail: thumb,
 		},
 	}
-	return &file
 }
 
 func (d *Local) Get(ctx context.Context, path string) (model.Obj, error) {

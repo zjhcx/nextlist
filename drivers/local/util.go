@@ -3,9 +3,9 @@ package local
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -62,7 +62,7 @@ func (d *Local) GetSnapshot(videoPath string) (imgData *bytes.Buffer, err error)
 		Format probeFormat `json:"format"`
 	}
 	var probe probeData
-	err = json.Unmarshal([]byte(jsonOutput), &probe)
+	err = utils.Json.Unmarshal([]byte(jsonOutput), &probe)
 	if err != nil {
 		return nil, err
 	}
@@ -100,13 +100,21 @@ func (d *Local) GetSnapshot(videoPath string) (imgData *bytes.Buffer, err error)
 	return srcBuf, nil
 }
 
-func readDir(dirname string) ([]fs.FileInfo, error) {
+func readDirUnsorted(dirname string) ([]fs.FileInfo, error) {
 	f, err := os.Open(dirname)
 	if err != nil {
 		return nil, err
 	}
 	list, err := f.Readdir(-1)
 	f.Close()
+	if err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func readDir(dirname string) ([]fs.FileInfo, error) {
+	list, err := readDirUnsorted(dirname)
 	if err != nil {
 		return nil, err
 	}
@@ -153,30 +161,30 @@ func (d *Local) getThumb(ctx context.Context, file model.Obj) (*bytes.Buffer, *s
 			return nil, &thumbPath, nil
 		}
 	}
-	var srcBuf *bytes.Buffer
+	var srcReader io.Reader
 	typeName := utils.GetFileType(file.GetName())
 	if typeName == conf.VIDEO {
 		videoBuf, err := d.GetSnapshot(fullPath)
 		if err != nil {
 			return nil, nil, err
 		}
-		srcBuf = videoBuf
+		srcReader = videoBuf
 	} else if d.supportsPDFThumbnail(file.GetName()) {
 		pdfBuf, err := renderPDFThumbnail(ctx, fullPath)
 		if err != nil {
 			return nil, nil, err
 		}
-		srcBuf = pdfBuf
+		srcReader = pdfBuf
 	} else {
-		imgData, err := os.ReadFile(fullPath)
+		f, err := os.Open(fullPath)
 		if err != nil {
 			return nil, nil, err
 		}
-		imgBuf := bytes.NewBuffer(imgData)
-		srcBuf = imgBuf
+		defer f.Close()
+		srcReader = f
 	}
 
-	image, err := imaging.Decode(srcBuf, imaging.AutoOrientation(true))
+	image, err := imaging.Decode(srcReader, imaging.AutoOrientation(true))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -225,12 +233,12 @@ func (m *DirectoryMap) Has(path string) bool {
 func (m *DirectoryMap) Get(path string) (*DirectoryNode, bool) {
 	value, ok := m.data.Load(path)
 	if !ok {
-		return &DirectoryNode{}, false
+		return nil, false
 	}
 
 	node, ok := value.(*DirectoryNode)
 	if !ok {
-		return &DirectoryNode{}, false
+		return nil, false
 	}
 
 	return node, true
@@ -296,7 +304,7 @@ func (m *DirectoryMap) CalculateDirSize(dirname string) (int64, error) {
 			continue
 		}
 
-		files, err := readDir(task.path)
+		files, err := readDirUnsorted(task.path)
 		if err != nil {
 			return 0, err
 		}
@@ -475,7 +483,7 @@ func (d *Local) copyForMove(srcPath, dstPath string) error {
 	if err = os.MkdirAll(dstPath, os.FileMode(d.mkdirPerm)); err != nil {
 		return err
 	}
-	files, err := readDir(srcPath)
+	files, err := readDirUnsorted(srcPath)
 	if err != nil {
 		return err
 	}
@@ -556,7 +564,7 @@ func (d *Local) recurAndTryCopy(srcPath, dstPath string) error {
 	if err != nil {
 		return err
 	}
-	files, err := readDir(srcPath)
+	files, err := readDirUnsorted(srcPath)
 	if err != nil {
 		return err
 	}
