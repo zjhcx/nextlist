@@ -120,9 +120,11 @@ func getPlaceholderName(placeholder string) string {
 	return placeholder
 }
 
-func (d *S3) listV1(dirPath string, args model.ListArgs) ([]model.Obj, error) {
+func (d *S3) listV1(ctx context.Context, dirPath string, args model.ListArgs) ([]model.Obj, error) {
 	prefix := getKey(dirPath, true)
 	log.Debugf("list: %s", prefix)
+	delimiter := aws.String("/")
+	placeholder := getPlaceholderName(d.Placeholder)
 	files := make([]model.Obj, 0)
 	marker := ""
 	for {
@@ -130,34 +132,39 @@ func (d *S3) listV1(dirPath string, args model.ListArgs) ([]model.Obj, error) {
 			Bucket:    &d.Bucket,
 			Marker:    &marker,
 			Prefix:    &prefix,
-			Delimiter: aws.String("/"),
+			Delimiter: delimiter,
 		}
-		listObjectsResult, err := d.client.ListObjects(input)
+		listObjectsResult, err := d.client.ListObjectsWithContext(ctx, input)
 		if err != nil {
 			return nil, err
 		}
-		for _, object := range listObjectsResult.CommonPrefixes {
-			name := path.Base(strings.Trim(*object.Prefix, "/"))
-			file := model.Object{
-				Path:     path.Join(dirPath, name),
-				Name:     name,
-				Modified: d.Modified,
-				IsFolder: true,
+		pageCap := len(listObjectsResult.CommonPrefixes) + len(listObjectsResult.Contents)
+		if pageCap > 0 {
+			objs := make([]model.Object, 0, pageCap)
+			files = slices.Grow(files, pageCap)
+			for _, object := range listObjectsResult.CommonPrefixes {
+				name := path.Base(strings.Trim(*object.Prefix, "/"))
+				objs = append(objs, model.Object{
+					Path:     path.Join(dirPath, name),
+					Name:     name,
+					Modified: d.Modified,
+					IsFolder: true,
+				})
+				files = append(files, &objs[len(objs)-1])
 			}
-			files = append(files, &file)
-		}
-		for _, object := range listObjectsResult.Contents {
-			name := path.Base(*object.Key)
-			if !args.S3ShowPlaceholder && (name == getPlaceholderName(d.Placeholder) || name == d.Placeholder) {
-				continue
+			for _, object := range listObjectsResult.Contents {
+				name := path.Base(*object.Key)
+				if !args.S3ShowPlaceholder && (name == placeholder || name == d.Placeholder) {
+					continue
+				}
+				objs = append(objs, model.Object{
+					Path:     path.Join(dirPath, name),
+					Name:     name,
+					Size:     *object.Size,
+					Modified: *object.LastModified,
+				})
+				files = append(files, &objs[len(objs)-1])
 			}
-			file := model.Object{
-				Path:     path.Join(dirPath, name),
-				Name:     name,
-				Size:     *object.Size,
-				Modified: *object.LastModified,
-			}
-			files = append(files, &file)
 		}
 		if listObjectsResult.IsTruncated == nil {
 			return nil, errors.New("IsTruncated nil")
@@ -171,8 +178,10 @@ func (d *S3) listV1(dirPath string, args model.ListArgs) ([]model.Obj, error) {
 	return files, nil
 }
 
-func (d *S3) listV2(dirPath string, args model.ListArgs) ([]model.Obj, error) {
+func (d *S3) listV2(ctx context.Context, dirPath string, args model.ListArgs) ([]model.Obj, error) {
 	prefix := getKey(dirPath, true)
+	delimiter := aws.String("/")
+	placeholder := getPlaceholderName(d.Placeholder)
 	files := make([]model.Obj, 0)
 	var continuationToken, startAfter *string
 	for {
@@ -180,39 +189,46 @@ func (d *S3) listV2(dirPath string, args model.ListArgs) ([]model.Obj, error) {
 			Bucket:            &d.Bucket,
 			ContinuationToken: continuationToken,
 			Prefix:            &prefix,
-			Delimiter:         aws.String("/"),
+			Delimiter:         delimiter,
 			StartAfter:        startAfter,
 		}
-		listObjectsResult, err := d.client.ListObjectsV2(input)
+		listObjectsResult, err := d.client.ListObjectsV2WithContext(ctx, input)
 		if err != nil {
 			return nil, err
 		}
-		log.Debugf("resp: %+v", listObjectsResult)
-		for _, object := range listObjectsResult.CommonPrefixes {
-			name := path.Base(strings.Trim(*object.Prefix, "/"))
-			file := model.Object{
-				Path:     path.Join(dirPath, name),
-				Name:     name,
-				Modified: d.Modified,
-				IsFolder: true,
-			}
-			files = append(files, &file)
+		if log.IsLevelEnabled(log.DebugLevel) {
+			log.Debugf("resp: %+v", listObjectsResult)
 		}
-		for _, object := range listObjectsResult.Contents {
-			if strings.HasSuffix(*object.Key, "/") {
-				continue
+		pageCap := len(listObjectsResult.CommonPrefixes) + len(listObjectsResult.Contents)
+		if pageCap > 0 {
+			objs := make([]model.Object, 0, pageCap)
+			files = slices.Grow(files, pageCap)
+			for _, object := range listObjectsResult.CommonPrefixes {
+				name := path.Base(strings.Trim(*object.Prefix, "/"))
+				objs = append(objs, model.Object{
+					Path:     path.Join(dirPath, name),
+					Name:     name,
+					Modified: d.Modified,
+					IsFolder: true,
+				})
+				files = append(files, &objs[len(objs)-1])
 			}
-			name := path.Base(*object.Key)
-			if !args.S3ShowPlaceholder && (name == getPlaceholderName(d.Placeholder) || name == d.Placeholder) {
-				continue
+			for _, object := range listObjectsResult.Contents {
+				if strings.HasSuffix(*object.Key, "/") {
+					continue
+				}
+				name := path.Base(*object.Key)
+				if !args.S3ShowPlaceholder && (name == placeholder || name == d.Placeholder) {
+					continue
+				}
+				objs = append(objs, model.Object{
+					Path:     path.Join(dirPath, name),
+					Name:     name,
+					Size:     *object.Size,
+					Modified: *object.LastModified,
+				})
+				files = append(files, &objs[len(objs)-1])
 			}
-			file := model.Object{
-				Path:     path.Join(dirPath, name),
-				Name:     name,
-				Size:     *object.Size,
-				Modified: *object.LastModified,
-			}
-			files = append(files, &file)
 		}
 		if !aws.BoolValue(listObjectsResult.IsTruncated) {
 			break
@@ -372,24 +388,58 @@ func (d *S3) copyDir(ctx context.Context, src string, dst string) error {
 	return nil
 }
 
+const maxDeleteBatchSize = 1000
+
 func (d *S3) removeDir(ctx context.Context, src string) error {
 	objs, err := op.List(ctx, d, src, model.ListArgs{})
 	if err != nil {
 		return err
 	}
+	keys := make([]string, 0, len(objs)+2)
 	for _, obj := range objs {
 		cSrc := path.Join(src, obj.GetName())
 		if obj.IsDir() {
-			err = d.removeDir(ctx, cSrc)
+			if err = d.removeDir(ctx, cSrc); err != nil {
+				return err
+			}
 		} else {
-			err = d.removeFile(ctx, cSrc)
-		}
-		if err != nil {
-			return err
+			keys = append(keys, getKey(cSrc, false))
 		}
 	}
-	_ = d.removeFile(ctx, path.Join(src, getPlaceholderName(d.Placeholder)))
-	_ = d.removeFile(ctx, path.Join(src, d.Placeholder))
+	placeholder := getPlaceholderName(d.Placeholder)
+	keys = append(keys, getKey(path.Join(src, placeholder), false))
+	if d.Placeholder != "" && d.Placeholder != placeholder {
+		keys = append(keys, getKey(path.Join(src, d.Placeholder), false))
+	}
+	return d.deleteKeysBatch(ctx, keys)
+}
+
+func (d *S3) deleteKeysBatch(ctx context.Context, keys []string) error {
+	for start := 0; start < len(keys); start += maxDeleteBatchSize {
+		end := min(start+maxDeleteBatchSize, len(keys))
+		identifiers := make([]*s3.ObjectIdentifier, 0, end-start)
+		for i := start; i < end; i++ {
+			k := keys[i]
+			identifiers = append(identifiers, &s3.ObjectIdentifier{Key: &k})
+		}
+		out, err := d.client.DeleteObjectsWithContext(ctx, &s3.DeleteObjectsInput{
+			Bucket: &d.Bucket,
+			Delete: &s3.Delete{
+				Objects: identifiers,
+				Quiet:   aws.Bool(true),
+			},
+		})
+		if err != nil {
+			// Fallback to individual deletes for S3-compatible backends without DeleteObjects support.
+			for i := start; i < end; i++ {
+				_ = d.removeFile(ctx, "/"+keys[i])
+			}
+			continue
+		}
+		if out != nil && len(out.Errors) > 0 {
+			log.Debugf("s3 batch delete reported %d errors", len(out.Errors))
+		}
+	}
 	return nil
 }
 
