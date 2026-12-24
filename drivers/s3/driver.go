@@ -83,9 +83,9 @@ func (d *S3) Drop(ctx context.Context) error {
 
 func (d *S3) List(ctx context.Context, dir model.Obj, args model.ListArgs) ([]model.Obj, error) {
 	if d.ListObjectVersion == "v2" {
-		return d.listV2(dir.GetPath(), args)
+		return d.listV2(ctx, dir.GetPath(), args)
 	}
-	return d.listV1(dir.GetPath(), args)
+	return d.listV1(ctx, dir.GetPath(), args)
 }
 
 func (d *S3) Link(ctx context.Context, file model.Obj, args model.LinkArgs) (*model.Link, error) {
@@ -98,7 +98,7 @@ func (d *S3) Link(ctx context.Context, file model.Obj, args model.LinkArgs) (*mo
 	}
 
 	if d.CustomHost == "" {
-		disposition := fmt.Sprintf(`attachment; filename*=UTF-8''%s`, url.PathEscape(fileName))
+		disposition := `attachment; filename*=UTF-8''` + url.PathEscape(fileName)
 		if d.AddFilenameToDisposition {
 			disposition = utils.GenerateContentDisposition(fileName)
 		}
@@ -198,11 +198,25 @@ func (d *S3) Remove(ctx context.Context, obj model.Obj) error {
 	return d.removeFile(ctx, obj.GetPath())
 }
 
-func (d *S3) Put(ctx context.Context, dstDir model.Obj, s model.FileStreamer, up driver.UpdateProgress) error {
+func (d *S3) newUploader(size int64) *s3manager.Uploader {
+	const (
+		uploadConcurrency = 8
+		largeFileThresh   = 64 * 1024 * 1024
+		largePartSize     = 16 * 1024 * 1024
+	)
 	uploader := s3manager.NewUploader(d.Session)
-	if s.GetSize() > s3manager.MaxUploadParts*s3manager.DefaultUploadPartSize {
-		uploader.PartSize = s.GetSize() / (s3manager.MaxUploadParts - 1)
+	uploader.Concurrency = uploadConcurrency
+	if size > largeFileThresh {
+		uploader.PartSize = largePartSize
 	}
+	if size > s3manager.MaxUploadParts*uploader.PartSize {
+		uploader.PartSize = size / (s3manager.MaxUploadParts - 1)
+	}
+	return uploader
+}
+
+func (d *S3) Put(ctx context.Context, dstDir model.Obj, s model.FileStreamer, up driver.UpdateProgress) error {
+	uploader := d.newUploader(s.GetSize())
 	key := getKey(stdpath.Join(dstDir.GetPath(), s.GetName()), false)
 	contentType := s.GetMimetype()
 	log.Debugln("key:", key)
