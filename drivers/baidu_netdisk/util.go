@@ -110,7 +110,9 @@ func (d *BaiduNetdisk) request(furl string, method string, callback base.ReqCall
 		if err != nil {
 			return err
 		}
-		log.Debugf("[baidu_netdisk] req: %s, resp: %s", furl, res.String())
+		if log.IsLevelEnabled(log.DebugLevel) {
+			log.Debugf("[baidu_netdisk] req: %s, resp: %s", furl, res.String())
+		}
 		errno := utils.Json.Get(res.Body(), "errno").ToInt()
 		if errno != 0 {
 			if slices.Contains([]int{111, -6, 20016, 20017}, errno) {
@@ -200,14 +202,14 @@ func (d *BaiduNetdisk) linkOfficial(file model.Obj, _ model.LinkArgs) (*model.Li
 	var resp DownloadResp
 	params := map[string]string{
 		"method": "filemetas",
-		"fsids":  fmt.Sprintf("[%s]", file.GetID()),
+		"fsids":  "[" + file.GetID() + "]",
 		"dlink":  "1",
 	}
 	_, err := d.get("/xpan/multimedia", params, &resp)
 	if err != nil {
 		return nil, err
 	}
-	u := fmt.Sprintf("%s&access_token=%s", resp.List[0].Dlink, d.AccessToken)
+	u := resp.List[0].Dlink + "&access_token=" + d.AccessToken
 	res, err := base.NoRedirectClient.R().SetHeader("User-Agent", "pan.baidu.com").Head(u)
 	if err != nil {
 		return nil, err
