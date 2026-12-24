@@ -13,7 +13,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
-	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/go-resty/resty/v2"
 )
 
@@ -62,20 +61,24 @@ func (d *CnbReleases) List(ctx context.Context, dir model.Obj, args model.ListAr
 			return nil, err
 		}
 
-		return utils.SliceConvert(resp, func(src Release) (model.Obj, error) {
+		objs := make([]model.Object, len(resp))
+		files := make([]model.Obj, len(resp))
+		for i, src := range resp {
 			name := src.Name
 			if d.UseTagName {
 				name = src.TagName
 			}
-			return &model.Object{
+			objs[i] = model.Object{
 				ID:       src.ID,
 				Name:     name,
 				Size:     d.sumAssetsSize(src.Assets),
 				Ctime:    src.CreatedAt,
 				Modified: src.UpdatedAt,
 				IsFolder: true,
-			}, nil
-		})
+			}
+			files[i] = &objs[i]
+		}
+		return files, nil
 	}
 
 	var resp Release
@@ -87,8 +90,10 @@ func (d *CnbReleases) List(ctx context.Context, dir model.Obj, args model.ListAr
 		return nil, err
 	}
 
-	return utils.SliceConvert(resp.Assets, func(src ReleaseAsset) (model.Obj, error) {
-		return &Object{
+	objs := make([]Object, len(resp.Assets))
+	files := make([]model.Obj, len(resp.Assets))
+	for i, src := range resp.Assets {
+		objs[i] = Object{
 			Object: model.Object{
 				ID:       src.ID,
 				Path:     src.Path,
@@ -99,9 +104,10 @@ func (d *CnbReleases) List(ctx context.Context, dir model.Obj, args model.ListAr
 				IsFolder: false,
 			},
 			ParentID: dirID,
-		}, nil
-	})
-
+		}
+		files[i] = &objs[i]
+	}
+	return files, nil
 }
 
 func (d *CnbReleases) Link(ctx context.Context, file model.Obj, args model.LinkArgs) (*model.Link, error) {

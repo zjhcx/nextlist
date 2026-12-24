@@ -1,12 +1,12 @@
 package cnb_releases
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
+	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -31,7 +31,9 @@ func (d *CnbReleases) Request(method string, path string, callback base.ReqCallb
 		callback(req)
 	}
 	res, err := req.Execute(method, url)
-	log.Debugln(res.String())
+	if log.IsLevelEnabled(log.DebugLevel) {
+		log.Debugln(res.String())
+	}
 	if err != nil {
 		return err
 	}
@@ -40,7 +42,7 @@ func (d *CnbReleases) Request(method string, path string, callback base.ReqCallb
 	}
 
 	if resp != nil {
-		err = json.Unmarshal(res.Body(), resp)
+		err = utils.Json.Unmarshal(res.Body(), resp)
 		if err != nil {
 			return err
 		}

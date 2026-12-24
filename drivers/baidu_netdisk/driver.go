@@ -61,7 +61,9 @@ func (d *BaiduNetdisk) Init(ctx context.Context) error {
 	res, err := d.get("/xpan/nas", map[string]string{
 		"method": "uinfo",
 	}, nil)
-	log.Debugf("[baidu_netdisk] get uinfo: %s", string(res))
+	if log.IsLevelEnabled(log.DebugLevel) {
+		log.Debugf("[baidu_netdisk] get uinfo: %s", string(res))
+	}
 	if err != nil {
 		return err
 	}
@@ -78,9 +80,11 @@ func (d *BaiduNetdisk) List(ctx context.Context, dir model.Obj, args model.ListA
 	if err != nil {
 		return nil, err
 	}
-	return utils.SliceConvert(files, func(src File) (model.Obj, error) {
-		return fileToObj(src), nil
-	})
+	objs := make([]model.Obj, len(files))
+	for i, src := range files {
+		objs[i] = fileToObj(src)
+	}
+	return objs, nil
 }
 
 func (d *BaiduNetdisk) Link(ctx context.Context, file model.Obj, args model.LinkArgs) (*model.Link, error) {

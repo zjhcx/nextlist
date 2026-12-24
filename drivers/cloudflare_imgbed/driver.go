@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
@@ -72,14 +73,16 @@ func (d *CFImgBed) List(ctx context.Context, dir model.Obj, args model.ListArgs)
 	var fileSeen map[string]bool
 	var objs []model.Obj
 
+	dirPath := dir.GetPath()
+	countStr := strconv.Itoa(listPageSize)
 	start := 0
 	for {
 		var resp ListResponse
 		_, err := d.doRequest(ctx, http.MethodGet, listApi, func(req *resty.Request) {
 			req.SetQueryParams(map[string]string{
-				"dir":   dir.GetPath(),
-				"start": fmt.Sprintf("%d", start),
-				"count": fmt.Sprintf("%d", listPageSize),
+				"dir":   dirPath,
+				"start": strconv.Itoa(start),
+				"count": countStr,
 			})
 		}, &resp)
 		if err != nil {

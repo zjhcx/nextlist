@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -121,7 +120,7 @@ func (d *CFImgBed) standardUpload(ctx context.Context, dstDir model.Obj, file mo
 	}
 
 	var resp standardUploadResp
-	if err := json.Unmarshal(b.Bytes(), &resp); err != nil {
+	if err := utils.Json.Unmarshal(b.Bytes(), &resp); err != nil {
 		return nil, err
 	}
 	if len(resp) == 0 || resp[0].Src == "" {
@@ -155,9 +154,7 @@ func (d *CFImgBed) chunkedUpload(ctx context.Context, dstDir model.Obj, file mod
 	fileMime := file.GetMimetype()
 	fileName := file.GetName()
 
-	var chunkSizeMap = map[string]int64{
-
-	}
+	var chunkSizeMap = map[string]int64{}
 	chunkSize := chunkSizeMap[channelType]
 	if chunkSize == 0 {
 		chunkSize = 5 * 1024 * 1024
@@ -467,7 +464,7 @@ func (d *CFImgBed) hfDirectUpload(ctx context.Context, dstDir model.Obj, file mo
 
 		// 合并分片
 		// sort.Slice(parts, func(i, j int) bool { return parts[i]["partNumber"].(int) < parts[j]["partNumber"].(int) })
-		mergeBody, _ := json.Marshal(map[string]any{"oid": getUrlResp.Oid, "parts": parts})
+		mergeBody, _ := utils.Json.Marshal(map[string]any{"oid": getUrlResp.Oid, "parts": parts})
 		mergeReq, err := http.NewRequestWithContext(ctx, http.MethodPost, href, bytes.NewReader(mergeBody))
 		if err != nil {
 			return nil, err

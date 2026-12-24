@@ -42,7 +42,7 @@ func (d *Alias) GetAddition() driver.Additional {
 func (d *Alias) Init(ctx context.Context) error {
 	paths := strings.Split(d.Paths, "\n")
 	d.rootOrder = make([]string, 0, len(paths))
-	d.pathMap = make(map[string][]string)
+	d.pathMap = make(map[string][]string, len(paths))
 	for _, path := range paths {
 		path = strings.TrimSpace(path)
 		if path == "" {
@@ -178,7 +178,7 @@ func (d *Alias) List(ctx context.Context, dir model.Obj, args model.ListArgs) ([
 
 	// 因为alias是NoCache且Get方法不会返回NotSupport或NotImplement错误
 	// 所以这里对象不会传回到alias，也就不需要返回BalancedObjs了
-	objMap := make(map[string]model.Obj)
+	var objMap map[string]model.Obj
 	for _, dir := range dirs {
 		if dir == nil {
 			continue
@@ -191,6 +191,9 @@ func (d *Alias) List(ctx context.Context, dir model.Obj, args model.ListArgs) ([
 		})
 		if err != nil {
 			continue
+		}
+		if objMap == nil && len(tmp) > 0 {
+			objMap = make(map[string]model.Obj, len(tmp))
 		}
 		for _, obj := range tmp {
 			name := obj.GetName()
@@ -316,10 +319,7 @@ func (d *Alias) Link(ctx context.Context, file model.Obj, args model.LinkArgs) (
 			if link == nil {
 				// 重定向且需要通过代理
 				return &model.Link{
-					URL: fmt.Sprintf("%s/p%s?sign=%s",
-						common.GetApiUrl(ctx),
-						utils.EncodePath(f.GetPath(), true),
-						sign.Sign(f.GetPath())),
+					URL: common.GetApiUrl(ctx) + "/p" + utils.EncodePath(f.GetPath(), true) + "?sign=" + sign.Sign(f.GetPath()),
 				}, nil
 			}
 			break
