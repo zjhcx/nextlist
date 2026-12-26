@@ -1,5 +1,4 @@
 import { Anchor, Box, List, ListItem, useColorModeValue } from "@hope-ui/solid"
-import { createStorageSignal } from "@solid-primitives/storage"
 import { clsx } from "clsx"
 import rehypeRaw from "rehype-raw"
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize"
@@ -23,24 +22,19 @@ import {
   pathResolve,
 } from "~/utils"
 import { isMobile } from "~/utils/compatibility.js"
-import hljs from "highlight.js"
-import { EncodingSelect } from "."
+import { EncodingSelect } from "./EncodingSelect"
+import {
+  isTocDisabled,
+  isTocVisible,
+  setTocDisabled,
+  setVisible,
+} from "./markdownToc"
 import "./markdown.css"
 
 type TocItem = { indent: number; text: string; tagName: string; key: string }
 
 const MERMAID_PATTERN = /```mermaid[\s\S]*?```/i
 const MATH_PATTERN = /\$\$[\s\S]+?\$\$|\$[^$\n]+?\$/
-
-const [isTocVisible, setVisible] = createSignal(false)
-const [isTocDisabled, setTocDisabled] = createStorageSignal(
-  "isMarkdownTocDisabled",
-  true,
-  {
-    serializer: (v: boolean) => JSON.stringify(v),
-    deserializer: (v) => JSON.parse(v),
-  },
-)
 
 export { isTocVisible, setTocDisabled }
 
@@ -165,19 +159,30 @@ async function renderMarkdown(
 
   const hasMermaid = MERMAID_PATTERN.test(content)
   const hasMath = MATH_PATTERN.test(content)
+  const tasks: Promise<void>[] = []
   if (hasMath) {
-    const { default: remarkMath } = await import("remark-math")
-    processor.use(remarkMath)
-    await loadCSS(katexCSSPath(), "katex").catch(() =>
-      notify.error(
-        "Failed to load KaTeX CSS, math formulas will not be rendered",
+    tasks.push(
+      import("remark-math").then(({ default: remarkMath }) => {
+        processor.use(remarkMath)
+      }),
+      loadCSS(katexCSSPath(), "katex").catch(() =>
+        notify.error(
+          "Failed to load KaTeX CSS, math formulas will not be rendered",
+        ),
       ),
     )
   }
   if (hasMermaid) {
-    await loadScriptIIFE(mermaidJSPath(), "mermaid").catch(() =>
-      notify.error("Failed to load Mermaid JS, diagrams will not be rendered"),
+    tasks.push(
+      loadScriptIIFE(mermaidJSPath(), "mermaid").catch(() =>
+        notify.error(
+          "Failed to load Mermaid JS, diagrams will not be rendered",
+        ),
+      ),
     )
+  }
+  if (tasks.length > 0) {
+    await Promise.all(tasks)
   }
 
   processor.use(remarkRehype, { allowDangerousHtml: true }).use(rehypeRaw)
@@ -245,9 +250,7 @@ export function Markdown(props: {
         : pathResolve(props.readme ? pathname() : pathDir(pathname()), rawUrl)
 
       const url = `${api}/d${pathJoin(me().base_path, resolvedPath)}`
-      const ans = `![${name}](${url})`
-      console.log(ans)
-      return ans
+      return `![${name}](${url})`
     })
   })
 
@@ -261,7 +264,7 @@ export function Markdown(props: {
       )
       setMarkdownHTML(html)
 
-      setTimeout(() => {
+      setTimeout(async () => {
         setShow(true)
         // Only highlight code blocks with an explicit, supported language
         const noHighlight = new Set([
@@ -269,6 +272,7 @@ export function Markdown(props: {
           "language-plaintext",
           "language-text",
         ])
+        const codeEls: { el: HTMLElement; lang: string }[] = []
         markdownRef()
           ?.querySelectorAll('pre code[class*="language-"]')
           ?.forEach((el) => {
@@ -276,14 +280,21 @@ export function Markdown(props: {
             const langClass = Array.from(classList).find((c) =>
               c.startsWith("language-"),
             )
-            if (
-              langClass &&
-              !noHighlight.has(langClass) &&
-              hljs.getLanguage(langClass.replace("language-", ""))
-            ) {
-              hljs.highlightElement(el as HTMLElement)
+            if (langClass && !noHighlight.has(langClass)) {
+              codeEls.push({
+                el: el as HTMLElement,
+                lang: langClass.replace("language-", ""),
+              })
             }
           })
+        if (codeEls.length > 0) {
+          const { default: hljs } = await import("highlight.js")
+          for (const { el, lang } of codeEls) {
+            if (hljs.getLanguage(lang)) {
+              hljs.highlightElement(el)
+            }
+          }
+        }
         if (hasMermaid && window.mermaid) {
           window.mermaid.initialize({
             startOnLoad: false,

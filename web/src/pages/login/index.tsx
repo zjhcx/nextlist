@@ -22,8 +22,8 @@ import {
   handleRespWithoutAuthAndNotify,
   base_path,
   handleResp,
-  hashPwd,
 } from "~/utils"
+import { hashPwd } from "~/utils/hash"
 import { PResp, Resp } from "~/types"
 import { createStorageSignal } from "@solid-primitives/storage"
 import { getSetting, getSettingBool } from "~/store"

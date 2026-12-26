@@ -1,9 +1,13 @@
 import { Box, useColorModeValue } from "@hope-ui/solid"
-import { createMemo, Show, createResource, on } from "solid-js"
-import { Markdown, MaybeLoading } from "~/components"
+import { createMemo, lazy, Show, Suspense, createResource, on } from "solid-js"
+import { MaybeLoading } from "~/components"
 import { useLink, useRouter } from "~/hooks"
 import { getSettingBool, objStore, State } from "~/store"
 import { fetchText } from "~/utils"
+
+const Markdown = lazy(() =>
+  import("~/components/Markdown").then((m) => ({ default: m.Markdown })),
+)
 
 export function Readme(props: {
   files: string[]
@@ -57,11 +61,13 @@ export function Readme(props: {
     <Show when={getSettingBool("readme_autorender") && readme()}>
       <Box w="$full" rounded="$xl" p="$4" bgColor={cardBg()} shadow="$lg">
         <MaybeLoading loading={content.loading}>
-          <Markdown
-            children={content()?.content}
-            readme
-            toc={props.fromMeta === "readme"}
-          />
+          <Suspense>
+            <Markdown
+              children={content()?.content}
+              readme
+              toc={props.fromMeta === "readme"}
+            />
+          </Suspense>
         </MaybeLoading>
       </Box>
     </Show>

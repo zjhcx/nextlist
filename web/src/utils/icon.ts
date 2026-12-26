@@ -49,12 +49,18 @@ const iconMap = {
   cast: SiAsciinema,
 }
 
+const extIconMap: Record<string, (typeof iconMap)[keyof typeof iconMap]> = {}
+for (const [extensions, icon] of Object.entries(iconMap)) {
+  for (const e of extensions.split(",")) {
+    extIconMap[e] = icon
+  }
+}
+
 export const getIconByTypeAndName = (type: number, name: string) => {
   if (type !== ObjType.FOLDER) {
-    for (const [extensions, icon] of Object.entries(iconMap)) {
-      if (extensions.split(",").includes(ext(name).toLowerCase())) {
-        return icon
-      }
+    const matched = extIconMap[ext(name).toLowerCase()]
+    if (matched) {
+      return matched
     }
     if (isArchive(name)) {
       return BsFileEarmarkZipFill
