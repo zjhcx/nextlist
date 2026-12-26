@@ -156,6 +156,15 @@
 .hope-select__option {
   border-radius: 12px;
 }
+/* Override lazy-loaded solid-contextmenu/dist/style.css regardless of import order. */
+body .solid-contextmenu {
+  border-radius: 16px;
+  padding: 6px;
+}
+body .solid-contextmenu__item__content,
+body .solid-contextmenu__submenu--is-open {
+  border-radius: 10px;
+}
 .hope-checkbox__control {
   border-radius: 6px;
 }
