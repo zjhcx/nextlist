@@ -100,28 +100,6 @@
     "meilisearch": "Meilisearch",
     "none": "Ingen"
   },
-  "seed_auto_generate_policy": "Autogenerér seeds ved upload",
-  "seed_auto_generate_policy-tips": "Global politik for upload-sidecar; lagerspecifik nedarvning kan tilføjes uden at ændre den sikre standardindstilling",
-  "seed_auto_generate_policys": {
-    "off": "Fra",
-    "on": "Til"
-  },
-  "seed_cas_direct_access": "Direkte CAS-adgang",
-  "seed_cas_direct_access-tips": "Når du åbner et CAS-seed med én fil, uploades det straks via rapid upload til samme mappe, og den gendannede fil vises i en forhåndsvisning",
-  "seed_default_format": "Standard seed-format",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "Torrentfil"
-  },
-  "seed_default_matrix": "Standard hash-matrix",
-  "seed_default_matrix-tips": "Standard-hash-matrix ved højreklik til generering af transfer-seeds",
-  "seed_default_trackers": "Standard-trackere for seeds",
-  "seed_default_trackers-tips": "Standardliste over trackere, der tilbydes ved generering af torrent-seeds (én tracker pr. linje)",
-  "seed_format_policies": "Politikker for seed-formater",
-  "seed_single_direct_preview": "Direkte forhåndsvisning af enkeltfil-seed",
-  "seed_site_url": "Seed-websteds-URL",
-  "seed_site_url-tips": "Offentlig basis-URL, der indlejres i genererede kilder til transfer-seeds, når den er konfigureret",
   "settings_layout": "Opsætning af layout",
   "settings_layouts": {
     "list": "Liste",

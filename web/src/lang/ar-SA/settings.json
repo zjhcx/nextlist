@@ -100,28 +100,6 @@
     "meilisearch": "ميليسو",
     "none": "لا"
   },
-  "seed_auto_generate_policy": "إنشاء البذور تلقائيًا عند الرفع",
-  "seed_auto_generate_policy-tips": "سياسة عامة للملفات الجانبية للرفع؛ يمكن إضافة توريث خاص بكل وحدة تخزين دون تغيير الإعداد الافتراضي الآمن",
-  "seed_auto_generate_policys": {
-    "off": "إيقاف",
-    "on": "تشغيل"
-  },
-  "seed_cas_direct_access": "الوصول المباشر إلى CAS",
-  "seed_cas_direct_access-tips": "عند فتح بذرة CAS لملف واحد، ارفعها سريعًا إلى المجلد نفسه فورًا، ثم اعرض معاينة للملف المستعاد",
-  "seed_default_format": "تنسيق البذرة الافتراضي",
-  "seed_default_formats": {
-    "cas": "كاس",
-    "oss": "أوسس",
-    "torrent": "تورنت"
-  },
-  "seed_default_matrix": "مصفوفة التجزئة الافتراضية",
-  "seed_default_matrix-tips": "مصفوفة التجزئة الافتراضية التي تظهر عند النقر بزر الفأرة الأيمن لإنشاء بذور النقل",
-  "seed_default_trackers": "متتبعات البذور الافتراضية",
-  "seed_default_trackers-tips": "قائمة المتتبعات الافتراضية المعروضة عند إنشاء بذور تورنت (متتبع واحد في كل سطر)",
-  "seed_format_policies": "سياسات تنسيق البذور",
-  "seed_single_direct_preview": "معاينة مباشرة لبذرة ملف واحد",
-  "seed_site_url": "عنوان URL لموقع البذور",
-  "seed_site_url-tips": "عنوان URL الأساسي العام الذي يُضمَّن في مصادر بذور النقل المُنشأة عند ضبطه",
   "settings_layout": "تخطيط الإعدادات",
   "settings_layouts": {
     "list": "قائمة",

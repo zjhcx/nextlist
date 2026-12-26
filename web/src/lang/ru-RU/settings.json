@@ -100,28 +100,6 @@
     "meilisearch": "Мейлипоиск",
     "none": "Нет"
   },
-  "seed_auto_generate_policy": "Автоматически создавать seed-файлы при загрузке",
-  "seed_auto_generate_policy-tips": "Глобальная политика сопутствующих файлов при загрузке; наследование настроек для конкретных хранилищ можно настроить без изменения безопасного значения по умолчанию",
-  "seed_auto_generate_policys": {
-    "off": "Выкл",
-    "on": "Вкл"
-  },
-  "seed_cas_direct_access": "Прямой доступ к CAS",
-  "seed_cas_direct_access-tips": "При открытии однофайлового seed-файла CAS немедленно выполнить его быструю загрузку в ту же папку и открыть предпросмотр восстановленного файла",
-  "seed_default_format": "Формат seed-файла по умолчанию",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "Торрент"
-  },
-  "seed_default_matrix": "Матрица хешей по умолчанию",
-  "seed_default_matrix-tips": "Матрица хешей по умолчанию при генерации seed-файла через контекстное меню",
-  "seed_default_trackers": "Трекеры seed-файлов по умолчанию",
-  "seed_default_trackers-tips": "Список трекеров по умолчанию, предлагаемый при генерации seed-файлов Torrent (по одному трекеру в строке)",
-  "seed_format_policies": "Политики форматов seed-файлов",
-  "seed_single_direct_preview": "Прямой предпросмотр однофайлового seed-файла",
-  "seed_site_url": "URL сайта для seed-файлов",
-  "seed_site_url-tips": "Публичный базовый URL, встраиваемый в источники сгенерированных seed-файлов передачи при настройке",
   "settings_layout": "Макет настроек",
   "settings_layouts": {
     "list": "Список",

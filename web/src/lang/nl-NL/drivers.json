@@ -163,8 +163,6 @@
     "device_id-tips": "DEVICEID-cookie die wordt uitgegeven na de tweede apparaatverificatie. Bewaar deze om te voorkomen dat je opnieuw moet verifiëren",
     "family_id": "Familie id",
     "family_transfer": "Familie verplaatsing",
-    "generate_torrent": "Torrent genereren",
-    "generate_torrent-tips": "Genereer torrent bestand met CAS extensie na het uploaden",
     "jg_open_id": "Jg open-id",
     "jg_open_id-tips": "Optionele push-id die door de officiële client wordt doorgegeven",
     "login_type": "Login type",

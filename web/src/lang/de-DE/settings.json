@@ -100,28 +100,6 @@
     "meilisearch": "Meilischearch",
     "none": "Keine"
   },
-  "seed_auto_generate_policy": "Seeds beim Hochladen automatisch generieren",
-  "seed_auto_generate_policy-tips": "Globale Richtlinie für Begleitdateien beim Hochladen; eine speicherspezifische Vererbung kann hinzugefügt werden, ohne den sicheren Standard zu ändern",
-  "seed_auto_generate_policys": {
-    "off": "Aus",
-    "on": "Ein"
-  },
-  "seed_cas_direct_access": "Direkter CAS-Zugriff",
-  "seed_cas_direct_access-tips": "Beim Öffnen eines einzelnen CAS-Seeds diesen sofort per Rapid-Upload in denselben Ordner hochladen und die wiederhergestellte Datei in der Vorschau anzeigen",
-  "seed_default_format": "Standard-Seed-Format",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "Torrent"
-  },
-  "seed_default_matrix": "Standard-Hash-Matrix",
-  "seed_default_matrix-tips": "Standard-Hash-Matrix für die Generierung von Transfer-Seeds per Rechtsklick",
-  "seed_default_trackers": "Standard-Tracker für Seeds",
-  "seed_default_trackers-tips": "Standard-Tracker-Liste, die beim Generieren von Torrent-Seeds angeboten wird (ein Tracker pro Zeile)",
-  "seed_format_policies": "Seed-Format-Richtlinien",
-  "seed_single_direct_preview": "Direkte Vorschau einzelner Seed-Dateien",
-  "seed_site_url": "Seed-Website-URL",
-  "seed_site_url-tips": "Öffentliche Basis-URL, die bei entsprechender Konfiguration in die generierten Quellen von Transfer-Seeds eingebettet wird",
   "settings_layout": "Einstellungs-Layout",
   "settings_layouts": {
     "list": "Liste",

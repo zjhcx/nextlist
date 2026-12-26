@@ -100,28 +100,6 @@
     "meilisearch": "Meilisearch",
     "none": "Yok"
   },
-  "seed_auto_generate_policy": "Yüklemede seed'leri otomatik oluştur",
-  "seed_auto_generate_policy-tips": "Genel yükleme sidecar ilkesi; güvenli varsayılanı değiştirmeden depolama alanına özgü kalıtım katmanları eklenebilir",
-  "seed_auto_generate_policys": {
-    "off": "Kapalı",
-    "on": "Açık"
-  },
-  "seed_cas_direct_access": "CAS doğrudan erişim",
-  "seed_cas_direct_access-tips": "Tek dosyalı bir CAS seed'i açarken, dosyayı hemen aynı klasöre hızlı yükleyin ve geri yüklenen dosyayı önizleyin",
-  "seed_default_format": "Varsayılan seed biçimi",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "Torrent"
-  },
-  "seed_default_matrix": "Varsayılan hash matrisi",
-  "seed_default_matrix-tips": "Aktarım seed'i oluşturma için varsayılan sağ tıklama hash matrisi",
-  "seed_default_trackers": "Varsayılan seed izleyicileri",
-  "seed_default_trackers-tips": "Torrent seed'leri oluşturulurken sunulan varsayılan izleyici listesi (her satıra bir izleyici)",
-  "seed_format_policies": "Seed biçimi ilkeleri",
-  "seed_single_direct_preview": "Tek dosyalı seed için doğrudan önizleme",
-  "seed_site_url": "Seed sitesi URL'si",
-  "seed_site_url-tips": "Yapılandırıldığında oluşturulan aktarım seed'i kaynaklarına eklenen genel temel URL",
   "settings_layout": "Ayarlar düzeni",
   "settings_layouts": {
     "list": "Liste",

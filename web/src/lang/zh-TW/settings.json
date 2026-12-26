@@ -100,28 +100,6 @@
     "meilisearch": "Meilisearch",
     "none": "無"
   },
-  "seed_auto_generate_policy": "上傳時自動產生種子",
-  "seed_auto_generate_policy-tips": "全域上傳 sidecar 政策；可疊加儲存空間專屬的繼承設定，且不會改變安全的預設值",
-  "seed_auto_generate_policys": {
-    "off": "關閉",
-    "on": "開啟"
-  },
-  "seed_cas_direct_access": "CAS 直接存取",
-  "seed_cas_direct_access-tips": "開啟單一檔案 CAS 種子時，立即將其快速上傳至同一資料夾，並預覽還原後的檔案",
-  "seed_default_format": "預設種子格式",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "種子"
-  },
-  "seed_default_matrix": "預設雜湊矩陣",
-  "seed_default_matrix-tips": "產生傳輸種子時，右鍵選單提供的預設雜湊矩陣",
-  "seed_default_trackers": "種子預設追蹤器",
-  "seed_default_trackers-tips": "產生 Torrent 種子時提供的預設追蹤器清單（每行一個追蹤器）",
-  "seed_format_policies": "種子格式政策",
-  "seed_single_direct_preview": "單一檔案種子直接預覽",
-  "seed_site_url": "種子網站 URL",
-  "seed_site_url-tips": "設定後，會嵌入所產生傳輸種子來源中的公開基礎 URL",
   "settings_layout": "設定版面配置",
   "settings_layouts": {
     "list": "清單",

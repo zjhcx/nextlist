@@ -324,17 +324,14 @@
   cursor: pointer;
 }
 
-/* Login and seed settings share the site's glass appearance. */
-#root .login-card,
-.manage-layout .seed-section {
+/* Login card glass appearance. */
+#root .login-card {
   background: rgba(var(--glass-rgb), var(--card-opacity)) !important;
   border: 1px solid var(--glass-border);
   border-radius: 24px;
   box-shadow: var(--glass-shadow);
   backdrop-filter: blur(var(--glass-blur));
   -webkit-backdrop-filter: blur(var(--glass-blur));
-}
-#root .login-card {
   padding: 32px;
   gap: 18px;
   max-width: 420px;
@@ -346,23 +343,10 @@
 .login-card .hope-input {
   min-height: 46px;
 }
-.manage-layout .seed-section {
-  padding: 24px;
-}
-.seed-section .hope-heading {
-  margin-bottom: 12px;
-}
-.seed-section .hope-text {
-  overflow-wrap: anywhere;
-}
-.seed-section .hope-form-control {
-  min-width: 0;
-}
 @media (hover: hover) {
   .hope-button:not(:disabled),
   .hope-icon-button:not(:disabled),
-  #root .list > :not(.title),
-  .seed-section {
+  #root .list > :not(.title) {
     transition:
       box-shadow 180ms ease,
       background-color 180ms ease;
@@ -372,24 +356,16 @@
   #root .list > :not(.title):hover {
     box-shadow: 0 4px 14px rgba(30, 60, 100, 0.14);
   }
-  .seed-section:hover {
-    box-shadow: 0 12px 36px rgba(30, 60, 100, 0.12);
-  }
-  .hope-ui-dark .seed-section:hover {
-    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.3);
-  }
 }
 @media (max-width: 640px) {
-  #root .login-card,
-  .manage-layout .seed-section {
+  #root .login-card {
     padding: 20px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .hope-button,
   .hope-icon-button,
-  #root .list > :not(.title),
-  .seed-section {
+  #root .list > :not(.title) {
     transition: none !important;
   }
 }

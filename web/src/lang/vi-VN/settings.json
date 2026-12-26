@@ -100,28 +100,6 @@
     "meilisearch": "Meilisearch",
     "none": "Không có"
   },
-  "seed_auto_generate_policy": "Tự động tạo seed khi tải lên",
-  "seed_auto_generate_policy-tips": "Chính sách sidecar tải lên toàn cục; có thể phân tầng kế thừa theo từng loại lưu trữ mà không thay đổi mặc định an toàn",
-  "seed_auto_generate_policys": {
-    "off": "Tắt",
-    "on": "Bật"
-  },
-  "seed_cas_direct_access": "Truy cập trực tiếp CAS",
-  "seed_cas_direct_access-tips": "Khi mở seed CAS một tệp, ngay lập tức tải nhanh tệp đó lên cùng thư mục và xem trước tệp đã khôi phục",
-  "seed_default_format": "Định dạng seed mặc định",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "Tệp torrent"
-  },
-  "seed_default_matrix": "Ma trận hash mặc định",
-  "seed_default_matrix-tips": "Ma trận hash mặc định khi nhấp chuột phải để tạo seed truyền tệp",
-  "seed_default_trackers": "Các tracker seed mặc định",
-  "seed_default_trackers-tips": "Danh sách tracker mặc định được cung cấp khi tạo seed torrent (mỗi tracker một dòng)",
-  "seed_format_policies": "Chính sách định dạng seed",
-  "seed_single_direct_preview": "Xem trước trực tiếp seed một tệp",
-  "seed_site_url": "URL trang web seed",
-  "seed_site_url-tips": "URL cơ sở công khai được nhúng vào các nguồn seed truyền tệp được tạo khi được cấu hình",
   "settings_layout": "Bố cục cài đặt",
   "settings_layouts": {
     "list": "Danh sách",

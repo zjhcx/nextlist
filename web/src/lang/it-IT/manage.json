@@ -28,8 +28,7 @@
     "s3": "S3",
     "ftp": "FTP",
     "traffic": "Traffico",
-    "plugins": "Plugin",
-    "seed": "Seme"
+    "plugins": "Plugin"
   },
   "title": "Gestione OpenList",
   "not_admin": "Non sei un utente amministratore, per favore accedi con un account amministratore.",

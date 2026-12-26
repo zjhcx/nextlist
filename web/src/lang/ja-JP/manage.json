@@ -28,8 +28,7 @@
     "s3": "S3",
     "ftp": "FTP",
     "traffic": "トラフィック",
-    "plugins": "プラグイン",
-    "seed": "種子"
+    "plugins": "プラグイン"
   },
   "title": "OpenList 管理",
   "not_admin": "管理者ユーザーではありません。管理者アカウントでログインしてください。",

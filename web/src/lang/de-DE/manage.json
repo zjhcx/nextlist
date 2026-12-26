@@ -28,8 +28,7 @@
     "s3": "S3",
     "ftp": "FTP",
     "traffic": "Verkehr",
-    "plugins": "Plugins",
-    "seed": "Saatgut"
+    "plugins": "Plugins"
   },
   "title": "OpenListen-Management",
   "not_admin": "Sie sind kein Admin-Benutzer, bitte melden Sie sich mit einem Admin-Konto an.",

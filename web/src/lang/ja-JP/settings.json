@@ -100,28 +100,6 @@
     "meilisearch": "マイリサーチ(Meilisearch)",
     "none": "なし"
   },
-  "seed_auto_generate_policy": "アップロード時にシードを自動生成",
-  "seed_auto_generate_policy-tips": "グローバルなアップロードサイドカーポリシー。ストレージ固有の継承を重ねて適用しても、安全なデフォルトは変更されません",
-  "seed_auto_generate_policys": {
-    "off": "オフ",
-    "on": "オン"
-  },
-  "seed_cas_direct_access": "CAS の直接アクセス",
-  "seed_cas_direct_access-tips": "単一ファイルの CAS シードを開くと、同じフォルダーに即座に高速アップロードし、復元されたファイルをプレビューします",
-  "seed_default_format": "デフォルトのシード形式",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "トレント"
-  },
-  "seed_default_matrix": "デフォルトのハッシュマトリックス",
-  "seed_default_matrix-tips": "転送シードの生成時に使用する、右クリックメニューのデフォルトのハッシュマトリックス",
-  "seed_default_trackers": "デフォルトのシードトラッカー",
-  "seed_default_trackers-tips": "Torrent シードの生成時に提示されるデフォルトのトラッカーリスト（1 行に 1 トラッカー）",
-  "seed_format_policies": "シード形式のポリシー",
-  "seed_single_direct_preview": "単一ファイルシードの直接プレビュー",
-  "seed_site_url": "シードサイトの URL",
-  "seed_site_url-tips": "設定されている場合、生成された転送シードソースに埋め込まれる公開ベース URL",
   "settings_layout": "設定のレイアウト",
   "settings_layouts": {
     "list": "リスト",

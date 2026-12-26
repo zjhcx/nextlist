@@ -9,10 +9,7 @@ import { Mkdir } from "./Mkdir"
 import { RecursiveMove } from "./RecursiveMove"
 import { RemoveEmptyDirectory } from "./RemoveEmptyDirectory"
 import { BatchRename } from "./BatchRename"
-import {
-  OfflineDownloadEnhanced,
-  TransferSeedGenerator,
-} from "./OfflineDownloadEnhanced"
+import { OfflineDownload } from "./OfflineDownload"
 import { PackageDownloadModal } from "./Download"
 import { lazy } from "solid-js"
 import { ModalWrapper } from "./ModalWrapper"
@@ -37,8 +34,7 @@ export const Modal = () => {
       <RecursiveMove />
       <RemoveEmptyDirectory />
       <BatchRename />
-      <OfflineDownloadEnhanced />
-      <TransferSeedGenerator />
+      <OfflineDownload />
       <PackageDownloadModal />
       <ModalWrapper name="upload" title="home.toolbar.upload">
         <Upload />

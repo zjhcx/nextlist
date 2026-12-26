@@ -28,8 +28,7 @@
     "s3": "S3",
     "ftp": "FTP",
     "traffic": "Lalu Lintas",
-    "plugins": "Plugin",
-    "seed": "Seed"
+    "plugins": "Plugin"
   },
   "title": "Manajemen OpenList",
   "not_admin": "Anda bukan pengguna admin. Silakan masuk dengan akun admin.",

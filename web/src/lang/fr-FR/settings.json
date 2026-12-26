@@ -100,28 +100,6 @@
     "meilisearch": "Meilleure recherche",
     "none": "Aucun"
   },
-  "seed_auto_generate_policy": "Générer automatiquement les seeds lors de l'importation",
-  "seed_auto_generate_policy-tips": "Politique globale des fichiers sidecar pour les téléversements ; l’héritage spécifique au stockage peut être superposé sans modifier la valeur par défaut sécurisée",
-  "seed_auto_generate_policys": {
-    "off": "Désactivé",
-    "on": "Activé"
-  },
-  "seed_cas_direct_access": "Accès direct CAS",
-  "seed_cas_direct_access-tips": "Lors de l'ouverture d'un seed CAS à fichier unique, le transférer rapidement vers le même dossier et afficher un aperçu du fichier restauré",
-  "seed_default_format": "Format de seed par défaut",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "Torrent"
-  },
-  "seed_default_matrix": "Matrice de hachage par défaut",
-  "seed_default_matrix-tips": "Matrice de hachage par défaut du menu contextuel pour la génération de seeds de transfert",
-  "seed_default_trackers": "Trackers par défaut des seeds",
-  "seed_default_trackers-tips": "Liste de trackers par défaut proposée lors de la génération de seeds torrent (un tracker par ligne)",
-  "seed_format_policies": "Politiques de format des seeds",
-  "seed_single_direct_preview": "Aperçu direct d'un seed à fichier unique",
-  "seed_site_url": "URL du site des seeds",
-  "seed_site_url-tips": "URL de base publique intégrée aux sources des seeds de transfert générés lorsqu'elle est configurée",
   "settings_layout": "Mise en page des paramètres",
   "settings_layouts": {
     "list": "Liste",

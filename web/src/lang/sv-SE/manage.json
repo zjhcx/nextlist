@@ -28,8 +28,7 @@
     "s3": "S3",
     "ftp": "FTP",
     "traffic": "Trafik",
-    "plugins": "Tillägg",
-    "seed": "Frö"
+    "plugins": "Tillägg"
   },
   "title": "Hantering av OpenList",
   "not_admin": "Du är inte en administratörsanvändare, vänligen logga in med ett administratörskonto.",

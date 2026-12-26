@@ -100,28 +100,6 @@
     "meilisearch": "Meilisk_migrak_wczahl",
     "none": "Nenhuma"
   },
-  "seed_auto_generate_policy": "Gerar seeds automaticamente no envio",
-  "seed_auto_generate_policy-tips": "Política global de arquivos auxiliares de envio; a herança específica do armazenamento pode ser configurada sem alterar o padrão seguro",
-  "seed_auto_generate_policys": {
-    "off": "Desativado",
-    "on": "Ativado"
-  },
-  "seed_cas_direct_access": "Acesso direto CAS",
-  "seed_cas_direct_access-tips": "Ao abrir um seed CAS de arquivo único, faça imediatamente o envio rápido para a mesma pasta e pré-visualize o arquivo restaurado",
-  "seed_default_format": "Formato padrão de seed",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "Torrent"
-  },
-  "seed_default_matrix": "Matriz de hash padrão",
-  "seed_default_matrix-tips": "Matriz de hash padrão do menu de contexto para gerar seeds de transferência",
-  "seed_default_trackers": "Rastreadores padrão de seeds",
-  "seed_default_trackers-tips": "Lista de rastreadores padrão oferecida ao gerar seeds torrent (um rastreador por linha)",
-  "seed_format_policies": "Políticas de formato de seed",
-  "seed_single_direct_preview": "Pré-visualização direta de seed de arquivo único",
-  "seed_site_url": "URL do site para seeds",
-  "seed_site_url-tips": "URL base pública incorporada às fontes dos seeds de transferência gerados, quando configurada",
   "settings_layout": "Layout das configurações",
   "settings_layouts": {
     "list": "Lista",

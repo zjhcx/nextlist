@@ -12,7 +12,6 @@ export const Rename = () => {
   const { pathname } = useRouter()
   const { refresh } = usePath()
   const [overwrite, setOverwrite] = createSignal(false)
-  const [followSeed, setFollowSeed] = createSignal(false)
   const handler = (name: string) => {
     if (name === "rename") {
       if (!oneChecked()) {
@@ -21,7 +20,6 @@ export const Rename = () => {
       }
       onOpen()
       setOverwrite(false)
-      setFollowSeed(false)
     }
   }
   bus.on("tool", handler)
@@ -41,13 +39,6 @@ export const Rename = () => {
             >
               {t("home.conflict_policy.overwrite_existing")}
             </Checkbox>
-            <Checkbox
-              checked={followSeed()}
-              disabled={selectedObjs()[0]?.is_dir}
-              onChange={() => setFollowSeed(!followSeed())}
-            >
-              {t("home.toolbar.follow_seed")}
-            </Checkbox>
           </VStack>
         }
         isRenamingFile={!selectedObjs()[0].is_dir}
@@ -60,7 +51,6 @@ export const Rename = () => {
             pathJoin(pathname(), selectedObjs()[0].name),
             name,
             overwrite(),
-            followSeed(),
           )
           handleRespWithNotifySuccess(resp, () => {
             refresh()

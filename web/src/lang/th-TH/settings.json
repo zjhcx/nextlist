@@ -100,28 +100,6 @@
     "meilisearch": "Meilisearch",
     "none": "ไม่มี"
   },
-  "seed_auto_generate_policy": "สร้างซีดอัตโนมัติเมื่ออัปโหลด",
-  "seed_auto_generate_policy-tips": "นโยบาย sidecar สำหรับการอัปโหลดโดยรวม สามารถกำหนดการสืบทอดเฉพาะพื้นที่จัดเก็บเป็นชั้นเพิ่มเติมได้โดยไม่เปลี่ยนค่าเริ่มต้นที่ปลอดภัย",
-  "seed_auto_generate_policys": {
-    "off": "ปิด",
-    "on": "เปิด"
-  },
-  "seed_cas_direct_access": "การเข้าถึง CAS โดยตรง",
-  "seed_cas_direct_access-tips": "เมื่อเปิดซีด CAS แบบไฟล์เดียว ให้อัปโหลดด่วนไปยังโฟลเดอร์เดียวกันทันที และแสดงตัวอย่างไฟล์ที่กู้คืนแล้ว",
-  "seed_default_format": "รูปแบบซีดเริ่มต้น",
-  "seed_default_formats": {
-    "cas": "ระบบตรวจสอบสิทธิ์ CAS",
-    "oss": "ที่เก็บซอฟต์แวร์ OSS",
-    "torrent": "ทอร์เรนต์"
-  },
-  "seed_default_matrix": "เมทริกซ์แฮชเริ่มต้น",
-  "seed_default_matrix-tips": "เมทริกซ์แฮชเริ่มต้นสำหรับการคลิกขวาเพื่อสร้างซีดการโอนถ่าย",
-  "seed_default_trackers": "ตัวติดตามเริ่มต้นของซีด",
-  "seed_default_trackers-tips": "รายการตัวติดตามเริ่มต้นที่เสนอเมื่อสร้างซีด Torrent (ตัวติดตามหนึ่งรายการต่อบรรทัด)",
-  "seed_format_policies": "นโยบายรูปแบบซีด",
-  "seed_single_direct_preview": "การแสดงตัวอย่างซีดไฟล์เดียวโดยตรง",
-  "seed_site_url": "URL เว็บไซต์ซีด",
-  "seed_site_url-tips": "URL พื้นฐานสาธารณะที่ฝังอยู่ในแหล่งซีดการโอนถ่ายที่สร้างขึ้นเมื่อมีการกำหนดค่า",
   "settings_layout": "รูปแบบการจัดวางการตั้งค่า",
   "settings_layouts": {
     "list": "รายการ",

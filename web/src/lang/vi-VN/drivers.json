@@ -163,8 +163,6 @@
     "device_id-tips": "Cookie DEVICEID được cấp sau lần xác minh thiết bị thứ hai; hãy giữ lại để không phải xác minh lại",
     "family_id": "ID gia đình",
     "family_transfer": "Chuyển gia đình",
-    "generate_torrent": "Tạo torrent",
-    "generate_torrent-tips": "Tạo tệp torrent có phần mở rộng CAS sau khi tải lên",
     "jg_open_id": "Jg open id",
     "jg_open_id-tips": "ID thông báo đẩy tùy chọn do ứng dụng khách chính thức báo cáo",
     "login_type": "Loại đăng nhập",

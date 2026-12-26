@@ -66,7 +66,6 @@ type MoveCopyReq struct {
 	Overwrite    bool     `json:"overwrite"`
 	SkipExisting bool     `json:"skip_existing"`
 	Merge        bool     `json:"merge"`
-	FollowSeed   bool     `json:"follow_seed"`
 }
 
 // FsMove performs batch move (individual item permission checks skipped for performance).
@@ -159,14 +158,6 @@ func FsMove(ctx context.Context, c *app.RequestContext) {
 		if err != nil {
 			common.ErrorResp(c, err, 500)
 			return
-		}
-		if req.FollowSeed {
-			seedTasks, followErr := followSeedTransfer(ctx, c, "move", p, dstDir)
-			if followErr != nil {
-				common.ErrorResp(c, followErr, 500)
-				return
-			}
-			addedTasks = append(addedTasks, seedTasks...)
 		}
 	}
 
@@ -281,14 +272,6 @@ func FsCopy(ctx context.Context, c *app.RequestContext) {
 			common.ErrorResp(c, err, 500)
 			return
 		}
-		if req.FollowSeed {
-			seedTasks, followErr := followSeedTransfer(ctx, c, "copy", p, dstDir)
-			if followErr != nil {
-				common.ErrorResp(c, followErr, 500)
-				return
-			}
-			addedTasks = append(addedTasks, seedTasks...)
-		}
 	}
 
 	// Return immediately with task information
@@ -305,10 +288,9 @@ func FsCopy(ctx context.Context, c *app.RequestContext) {
 }
 
 type RenameReq struct {
-	Path       string `json:"path"`
-	Name       string `json:"name"`
-	Overwrite  bool   `json:"overwrite"`
-	FollowSeed bool   `json:"follow_seed"`
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	Overwrite bool   `json:"overwrite"`
 }
 
 func FsRename(ctx context.Context, c *app.RequestContext) {
@@ -353,12 +335,6 @@ func FsRename(ctx context.Context, c *app.RequestContext) {
 		common.ErrorResp(c, err, 500)
 		return
 	}
-	if req.FollowSeed {
-		if err := followSeedRename(ctx, c, reqPath, req.Name); err != nil {
-			common.ErrorResp(c, err, 500)
-			return
-		}
-	}
 	common.SuccessResp(c)
 }
 
@@ -370,9 +346,8 @@ func checkRelativePath(path string) error {
 }
 
 type RemoveReq struct {
-	Dir        string   `json:"dir"`
-	Names      []string `json:"names"`
-	FollowSeed bool     `json:"follow_seed"`
+	Dir   string   `json:"dir"`
+	Names []string `json:"names"`
 }
 
 // FsRemove performs batch remove (individual item permission checks skipped for performance).
@@ -424,86 +399,14 @@ func FsRemove(ctx context.Context, c *app.RequestContext) {
 		if path == "" {
 			continue
 		}
-		source, _ := fs.Get(ctx, path, &fs.GetArgs{NoLog: true})
 		err := fs.Remove(ctx, path)
 		if err != nil {
 			common.ErrorResp(c, err, 500)
 			return
 		}
-		if req.FollowSeed && source != nil && !source.IsDir() {
-			if err = followSeedRemove(ctx, c, path); err != nil {
-				common.ErrorResp(c, err, 500)
-				return
-			}
-		}
 	}
 	//fs.ClearCache(req.Dir)
 	common.SuccessResp(c)
-}
-
-func seedSidecarPaths(filePath string) []string {
-	return []string{filePath + ".oss", filePath + ".torrent", filePath + ".cas", filePath + ".cas.torrent"}
-}
-
-func followSeedTransfer(ctx context.Context, c *app.RequestContext, operation, srcPath, dstDir string) ([]task.TaskExtensionInfo, error) {
-	source, err := fs.Get(ctx, srcPath, &fs.GetArgs{NoLog: true})
-	if err != nil || source == nil || source.IsDir() {
-		return nil, nil
-	}
-	var tasks []task.TaskExtensionInfo
-	for _, sidecarPath := range seedSidecarPaths(srcPath) {
-		obj, err := fs.Get(ctx, sidecarPath, &fs.GetArgs{NoLog: true})
-		if err != nil || obj == nil || obj.IsDir() {
-			continue
-		}
-		var current task.TaskExtensionInfo
-		switch operation {
-		case "copy":
-			current, err = fs.Copy(ctx, sidecarPath, dstDir, true)
-		case "move":
-			current, err = fs.Move(ctx, sidecarPath, dstDir, true)
-		default:
-			return nil, fmt.Errorf("unsupported seed sidecar operation %q", operation)
-		}
-		if err != nil {
-			return tasks, fmt.Errorf("%s seed sidecar %s: %w", operation, sidecarPath, err)
-		}
-		if current != nil {
-			tasks = append(tasks, current)
-		}
-	}
-	return tasks, nil
-}
-
-func followSeedRename(ctx context.Context, c *app.RequestContext, srcPath, newName string) error {
-	source, err := fs.Get(ctx, srcPath, &fs.GetArgs{NoLog: true})
-	if err != nil || source == nil || source.IsDir() {
-		return nil
-	}
-	for _, sidecarPath := range seedSidecarPaths(srcPath) {
-		obj, err := fs.Get(ctx, sidecarPath, &fs.GetArgs{NoLog: true})
-		if err != nil || obj == nil || obj.IsDir() {
-			continue
-		}
-		suffix := strings.TrimPrefix(sidecarPath, srcPath)
-		if err = fs.Rename(ctx, sidecarPath, newName+suffix, true); err != nil {
-			return fmt.Errorf("rename seed sidecar %s: %w", sidecarPath, err)
-		}
-	}
-	return nil
-}
-
-func followSeedRemove(ctx context.Context, c *app.RequestContext, srcPath string) error {
-	for _, sidecarPath := range seedSidecarPaths(srcPath) {
-		obj, err := fs.Get(ctx, sidecarPath, &fs.GetArgs{NoLog: true})
-		if err != nil || obj == nil || obj.IsDir() {
-			continue
-		}
-		if err = fs.Remove(ctx, sidecarPath); err != nil {
-			return fmt.Errorf("remove seed sidecar %s: %w", sidecarPath, err)
-		}
-	}
-	return nil
 }
 
 type RemoveEmptyDirectoryReq struct {

@@ -100,28 +100,6 @@
     "meilisearch": "Meilisearch",
     "none": "Tidak ada"
   },
-  "seed_auto_generate_policy": "Buat seed secara otomatis saat mengunggah",
-  "seed_auto_generate_policy-tips": "Kebijakan global file pendamping unggahan; pewarisan khusus penyimpanan dapat diterapkan berlapis tanpa mengubah default yang aman",
-  "seed_auto_generate_policys": {
-    "off": "Nonaktif",
-    "on": "Aktif"
-  },
-  "seed_cas_direct_access": "Akses langsung CAS",
-  "seed_cas_direct_access-tips": "Saat membuka seed CAS satu file, segera unggah cepat ke folder yang sama dan pratinjau file yang dipulihkan",
-  "seed_default_format": "Format seed default",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "Torrent"
-  },
-  "seed_default_matrix": "Matriks hash default",
-  "seed_default_matrix-tips": "Matriks hash default untuk pembuatan seed transfer melalui klik kanan",
-  "seed_default_trackers": "Pelacak default seed",
-  "seed_default_trackers-tips": "Daftar pelacak default yang ditawarkan saat membuat seed torrent (satu pelacak per baris)",
-  "seed_format_policies": "Kebijakan format seed",
-  "seed_single_direct_preview": "Pratinjau langsung seed satu file",
-  "seed_site_url": "URL situs seed",
-  "seed_site_url-tips": "URL dasar publik yang disematkan dalam sumber seed transfer yang dibuat jika dikonfigurasi",
   "settings_layout": "Tata letak pengaturan",
   "settings_layouts": {
     "list": "Daftar",

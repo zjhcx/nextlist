@@ -28,8 +28,7 @@
     "s3": "對象存儲",
     "ftp": "FTP",
     "traffic": "傳輸",
-    "plugins": "外掛程式",
-    "seed": "種子"
+    "plugins": "外掛程式"
   },
   "title": "OpenList 管理",
   "not_admin": "您不是管理員用户，請使用管理員賬户登錄。",

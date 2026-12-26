@@ -163,8 +163,6 @@
     "device_id-tips": "두 번째 기기 인증 후 발급된 DEVICEID 쿠키입니다. 다시 인증하지 않도록 보관하세요",
     "family_id": "가족 ID",
     "family_transfer": "가족 전송",
-    "generate_torrent": "토렌트 생성",
-    "generate_torrent-tips": "업로드 후 CAS 확장자를 사용하는 토렌트 파일 생성",
     "jg_open_id": "Jg 오픈 ID",
     "jg_open_id-tips": "공식 클라이언트에서 보고하는 선택적 푸시 ID",
     "login_type": "로그인 유형",

@@ -163,8 +163,6 @@
     "device_id-tips": "DEVICEID-cookie som utfärdas efter den andra enhetsverifieringen. Spara den för att slippa verifiera igen",
     "family_id": "Familje-id",
     "family_transfer": "Familjeöverföring",
-    "generate_torrent": "Generera torrent",
-    "generate_torrent-tips": "Generera torrent-fil med CAS-tillägg efter uppladdning",
     "jg_open_id": "Jg open id",
     "jg_open_id-tips": "Valfritt push-ID som rapporteras av den officiella klienten",
     "login_type": "Typ av inloggning",

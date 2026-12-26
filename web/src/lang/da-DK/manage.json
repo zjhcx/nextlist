@@ -28,8 +28,7 @@
     "s3": "S3",
     "ftp": "FTP",
     "traffic": "Trafik",
-    "plugins": "Plugins",
-    "seed": "Frø"
+    "plugins": "Plugins"
   },
   "title": "OpenList Management",
   "not_admin": "Du er ikke en admin-bruger, log venligst ind med en admin-konto.",

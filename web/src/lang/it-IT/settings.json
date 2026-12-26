@@ -100,28 +100,6 @@
     "meilisearch": "Meilisearch",
     "none": "Nessuno"
   },
-  "seed_auto_generate_policy": "Genera automaticamente i seed al caricamento",
-  "seed_auto_generate_policy-tips": "Criterio globale per i file di accompagnamento del caricamento; l'ereditarietà specifica dello spazio di archiviazione può essere applicata senza modificare l'impostazione predefinita sicura",
-  "seed_auto_generate_policys": {
-    "off": "Disattivato",
-    "on": "Attivato"
-  },
-  "seed_cas_direct_access": "Accesso diretto CAS",
-  "seed_cas_direct_access-tips": "Quando si apre un seed CAS a file singolo, caricalo immediatamente tramite caricamento rapido nella stessa cartella e visualizza l'anteprima del file ripristinato",
-  "seed_default_format": "Formato seed predefinito",
-  "seed_default_formats": {
-    "cas": "Sistema di autenticazione CAS",
-    "oss": "Software open source",
-    "torrent": "File torrent"
-  },
-  "seed_default_matrix": "Matrice hash predefinita",
-  "seed_default_matrix-tips": "Matrice hash predefinita del menu contestuale per la generazione dei seed di trasferimento",
-  "seed_default_trackers": "Tracker predefiniti dei seed",
-  "seed_default_trackers-tips": "Elenco dei tracker predefiniti proposto durante la generazione dei seed Torrent (un tracker per riga)",
-  "seed_format_policies": "Criteri dei formati seed",
-  "seed_single_direct_preview": "Anteprima diretta dei seed a file singolo",
-  "seed_site_url": "URL del sito seed",
-  "seed_site_url-tips": "URL di base pubblico incorporato nelle origini dei seed di trasferimento generati, quando configurato",
   "settings_layout": "Layout impostazioni",
   "settings_layouts": {
     "list": "Elenco",

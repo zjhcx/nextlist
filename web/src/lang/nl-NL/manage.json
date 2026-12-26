@@ -28,8 +28,7 @@
     "s3": "S3",
     "ftp": "FTP",
     "traffic": "Verkeer",
-    "plugins": "Plug-ins",
-    "seed": "Zaad"
+    "plugins": "Plug-ins"
   },
   "title": "OpenList Management",
   "not_admin": "Je bent geen admin gebruiker, log in met een admin account.",

@@ -163,8 +163,6 @@
     "device_id-tips": "DEVICEID-Cookie, das nach der zweiten Geräteverifizierung ausgestellt wird. Bewahren Sie es auf, um eine erneute Verifizierung zu vermeiden",
     "family_id": "Familiennummer",
     "family_transfer": "Familienüberweisung",
-    "generate_torrent": "Torrent generieren",
-    "generate_torrent-tips": "Torrent-Datei mit CAS-Erweiterung nach dem Upload erzeugen",
     "jg_open_id": "Jg open id",
     "jg_open_id-tips": "Optionale Push-ID, die vom offiziellen Client gemeldet wird",
     "login_type": "Anmelde-Typ",
