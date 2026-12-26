@@ -15,10 +15,9 @@ on:
         options:
           - 'true'
           - 'false'
-  # Disabled automatic trigger
-  # push:
-  #   tags:
-  #     - 'v*'
+  push:
+    tags:
+      - 'v*'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
