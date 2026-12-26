@@ -9,17 +9,6 @@ import {
   RenameObj,
   ArchiveMeta,
   PPageResp,
-  TorrentInfo,
-  TorrentUploadParseResult,
-  TorrentRapidUploadResult,
-  SeedCapabilities,
-  SeedSaveCapabilities,
-  SeedFormat,
-  SeedGenerateRequest,
-  SeedGenerateResult,
-  SeedOperationRequest,
-  SeedOperationResult,
-  SeedParseResult,
 } from "~/types"
 import { r } from "."
 
@@ -78,9 +67,8 @@ export const fsRename = (
   path: string,
   name: string,
   overwrite: boolean,
-  follow_seed = false,
 ): PEmptyResp => {
-  return r.post("/fs/rename", { path, name, overwrite, follow_seed })
+  return r.post("/fs/rename", { path, name, overwrite })
 }
 
 export const fsBatchRename = (
@@ -96,7 +84,6 @@ export const fsMove = (
   names: string[],
   overwrite: boolean,
   skip_existing: boolean,
-  follow_seed = false,
 ): PEmptyResp => {
   return r.post("/fs/move", {
     src_dir,
@@ -104,7 +91,6 @@ export const fsMove = (
     names,
     overwrite,
     skip_existing,
-    follow_seed,
   })
 }
 
@@ -123,7 +109,6 @@ export const fsCopy = (
   overwrite: boolean,
   skip_existing: boolean,
   merge: boolean,
-  follow_seed = false,
 ): PEmptyResp => {
   return r.post("/fs/copy", {
     src_dir,
@@ -132,16 +117,11 @@ export const fsCopy = (
     overwrite,
     skip_existing,
     merge,
-    follow_seed,
   })
 }
 
-export const fsRemove = (
-  dir: string,
-  names: string[],
-  follow_seed = false,
-): PEmptyResp => {
-  return r.post("/fs/remove", { dir, names, follow_seed })
+export const fsRemove = (dir: string, names: string[]): PEmptyResp => {
+  return r.post("/fs/remove", { dir, names })
 }
 
 export const fsRemoveEmptyDirectory = (src_dir: string): PEmptyResp => {
@@ -303,83 +283,3 @@ export const updateIndex = async (paths = [], max_depth = -1): PEmptyResp => {
     max_depth,
   })
 }
-
-// ========== Torrent 相关 API ==========
-
-export const torrentParse = (torrent_data: string): PResp<TorrentInfo> => {
-  return r.post("/fs/torrent/parse", { torrent_data })
-}
-
-export const torrentUploadParse = (
-  file: File,
-): PResp<TorrentUploadParseResult> => {
-  const formData = new FormData()
-  formData.append("torrent", file)
-  return r.post("/fs/torrent/upload_parse", formData)
-}
-
-export const torrentRapidUpload = (
-  torrent_data: string,
-  path: string,
-): PResp<TorrentRapidUploadResult> => {
-  return r.post("/fs/torrent/rapid_upload", { torrent_data, path })
-}
-
-// Transfer seed APIs. All seed payloads are base64 encoded.
-export const seedCapabilities = (paths: string[]): PResp<SeedCapabilities> =>
-  r.post("/fs/seed/capabilities", { paths })
-
-// Probe per-file save methods for a parsed seed against a destination path.
-export const seedSaveCapabilities = (
-  seed_data: string,
-  file_name: string,
-  path: string,
-): PResp<SeedSaveCapabilities> =>
-  r.post("/fs/seed/capabilities", { seed_data, file_name, path })
-
-const seedWireFormat = (format: SeedFormat): "oss" | "torrent" | "cas" => format
-
-export const seedGenerate = (
-  request: SeedGenerateRequest,
-): PResp<SeedGenerateResult> =>
-  r.post("/fs/seed/generate", {
-    ...request,
-    formats: request.formats.map(seedWireFormat),
-    save_path: request.output_path,
-  })
-
-export const seedParse = (
-  seed_data: string,
-  file_name = "",
-): PResp<SeedParseResult> =>
-  r.post("/fs/seed/parse", {
-    seed_data,
-    file_name,
-  })
-
-// Seed payloads are base64 and can be several megabytes. Send each value once;
-// the backend reads `seed_data` and `path` directly.
-const seedWireRequest = (request: SeedOperationRequest) => request
-
-export const seedConvert = (
-  request: SeedOperationRequest,
-): PResp<SeedOperationResult> =>
-  r.post("/fs/seed/convert", {
-    ...seedWireRequest(request),
-    target_format: request.format ? seedWireFormat(request.format) : undefined,
-  })
-
-export const seedRapidUpload = (
-  request: SeedOperationRequest,
-): PResp<SeedOperationResult> =>
-  r.post("/fs/seed/rapid_upload", seedWireRequest(request))
-
-export const seedOfflineDownload = (
-  request: SeedOperationRequest,
-): PResp<SeedOperationResult> =>
-  r.post("/fs/seed/offline_download", seedWireRequest(request))
-
-export const seedUpdate = (
-  request: SeedOperationRequest,
-): PResp<SeedOperationResult> =>
-  r.post("/fs/seed/update", seedWireRequest(request))

@@ -100,28 +100,6 @@
     "meilisearch": "Meilisânia",
     "none": "Ingen"
   },
-  "seed_auto_generate_policy": "Generer frø automatisk ved opplasting",
-  "seed_auto_generate_policy-tips": "Global policy for sidecar-filer ved opplasting; lagringsspesifikk arv kan legges til uten å endre den sikre standardinnstillingen",
-  "seed_auto_generate_policys": {
-    "off": "Av",
-    "on": "På"
-  },
-  "seed_cas_direct_access": "Direkte CAS-tilgang",
-  "seed_cas_direct_access-tips": "Når du åpner et CAS-frø med én fil, last det umiddelbart opp raskt til samme mappe og forhåndsvis den gjenopprettede filen",
-  "seed_default_format": "Standard frøformat",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "Torrent"
-  },
-  "seed_default_matrix": "Standard hashmatrise",
-  "seed_default_matrix-tips": "Standard hashmatrise ved høyreklikk for generering av overføringsfrø",
-  "seed_default_trackers": "Standardsporere for frø",
-  "seed_default_trackers-tips": "Standardliste over sporere som tilbys ved generering av torrentfrø (én sporer per linje)",
-  "seed_format_policies": "Retningslinjer for frøformat",
-  "seed_single_direct_preview": "Direkte forhåndsvisning av frø med én fil",
-  "seed_site_url": "URL for frønettsted",
-  "seed_site_url-tips": "Offentlig basis-URL som bygges inn i genererte kilder for overføringsfrø når den er konfigurert",
   "settings_layout": "Innstillinger oppsett",
   "settings_layouts": {
     "list": "Liste",

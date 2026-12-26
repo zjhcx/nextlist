@@ -28,8 +28,7 @@
     "s3": "S3",
     "ftp": "Dosya Aktarım Protokolü (FTP)",
     "traffic": "Trafik",
-    "plugins": "Eklentiler",
-    "seed": "Tohum"
+    "plugins": "Eklentiler"
   },
   "title": "OpenList Yönetimi",
   "not_admin": "Yönetici değilsiniz. Lütfen bir yönetici hesabıyla giriş yapın.",

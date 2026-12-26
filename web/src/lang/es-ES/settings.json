@@ -100,28 +100,6 @@
     "meilisearch": "Búsqueda de Meilis",
     "none": "Ninguna"
   },
-  "seed_auto_generate_policy": "Generar semillas automáticamente al subir",
-  "seed_auto_generate_policy-tips": "Política global para archivos auxiliares de carga; se puede añadir una herencia específica del almacenamiento sin cambiar el valor predeterminado seguro",
-  "seed_auto_generate_policys": {
-    "off": "Desactivado",
-    "on": "Activado"
-  },
-  "seed_cas_direct_access": "Acceso directo a CAS",
-  "seed_cas_direct_access-tips": "Al abrir una semilla CAS de un solo archivo, subirla rápidamente de inmediato a la misma carpeta y mostrar una vista previa del archivo restaurado",
-  "seed_default_format": "Formato de semilla predeterminado",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "Torrent"
-  },
-  "seed_default_matrix": "Matriz de hashes predeterminada",
-  "seed_default_matrix-tips": "Matriz de hashes predeterminada del menú contextual para generar semillas de transferencia",
-  "seed_default_trackers": "Rastreadores predeterminados de semillas",
-  "seed_default_trackers-tips": "Lista de rastreadores predeterminada que se ofrece al generar semillas torrent (un rastreador por línea)",
-  "seed_format_policies": "Políticas de formato de semillas",
-  "seed_single_direct_preview": "Vista previa directa de semillas de un solo archivo",
-  "seed_site_url": "URL del sitio de semillas",
-  "seed_site_url-tips": "URL base pública incluida en las fuentes de semillas de transferencia generadas, si está configurada",
   "settings_layout": "Ajustes de diseño",
   "settings_layouts": {
     "list": "Lista",

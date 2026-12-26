@@ -100,28 +100,6 @@
     "meilisearch": "Meilisearch",
     "none": "कोई नहीं"
   },
-  "seed_auto_generate_policy": "अपलोड पर सीड स्वतः जनरेट करें",
-  "seed_auto_generate_policy-tips": "ग्लोबल अपलोड साइडकार नीति; सुरक्षित डिफ़ॉल्ट को बदले बिना स्टोरेज-विशिष्ट इनहेरिटेंस को स्तरित किया जा सकता है",
-  "seed_auto_generate_policys": {
-    "off": "बंद",
-    "on": "चालू"
-  },
-  "seed_cas_direct_access": "CAS सीधा एक्सेस",
-  "seed_cas_direct_access-tips": "एकल-फ़ाइल CAS सीड खोलते समय, उसे तुरंत उसी फ़ोल्डर में रैपिड-अपलोड करें और पुनर्स्थापित फ़ाइल का पूर्वावलोकन करें",
-  "seed_default_format": "डिफ़ॉल्ट सीड फ़ॉर्मैट",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "टोरेंट"
-  },
-  "seed_default_matrix": "डिफ़ॉल्ट हैश मैट्रिक्स",
-  "seed_default_matrix-tips": "ट्रांसफ़र सीड जनरेट करने के लिए डिफ़ॉल्ट राइट-क्लिक हैश मैट्रिक्स",
-  "seed_default_trackers": "डिफ़ॉल्ट सीड ट्रैकर",
-  "seed_default_trackers-tips": "टोरेंट सीड जनरेट करते समय दी जाने वाली डिफ़ॉल्ट ट्रैकर सूची (प्रति पंक्ति एक ट्रैकर)",
-  "seed_format_policies": "सीड फ़ॉर्मैट नीतियाँ",
-  "seed_single_direct_preview": "एकल-फ़ाइल सीड का सीधा पूर्वावलोकन",
-  "seed_site_url": "सीड साइट URL",
-  "seed_site_url-tips": "कॉन्फ़िगर किए जाने पर जनरेट किए गए ट्रांसफ़र सीड स्रोतों में एम्बेड किया गया सार्वजनिक बेस URL",
   "settings_layout": "सेटिंग लेआउट",
   "settings_layouts": {
     "list": "सूची",

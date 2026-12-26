@@ -100,28 +100,6 @@
     "meilisearch": "Meilisearch",
     "none": "কোনোটিই নয়"
   },
-  "seed_auto_generate_policy": "আপলোডের সময় স্বয়ংক্রিয়ভাবে সিড তৈরি করুন",
-  "seed_auto_generate_policy-tips": "গ্লোবাল আপলোড সাইডকার নীতি; নিরাপদ ডিফল্ট পরিবর্তন না করে স্টোরেজ-নির্দিষ্ট উত্তরাধিকার স্তর যোগ করা যেতে পারে",
-  "seed_auto_generate_policys": {
-    "off": "বন্ধ",
-    "on": "চালু"
-  },
-  "seed_cas_direct_access": "CAS সরাসরি অ্যাক্সেস",
-  "seed_cas_direct_access-tips": "একক-ফাইল CAS সিড খোলার সময়, সেটিকে একই ফোল্ডারে তাৎক্ষণিকভাবে দ্রুত-আপলোড করুন এবং পুনরুদ্ধার করা ফাইলের প্রিভিউ দেখুন",
-  "seed_default_format": "ডিফল্ট সিড ফরম্যাট",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "টরেন্ট"
-  },
-  "seed_default_matrix": "ডিফল্ট হ্যাশ ম্যাট্রিক্স",
-  "seed_default_matrix-tips": "ট্রান্সফার সিড তৈরির জন্য ডিফল্ট রাইট-ক্লিক হ্যাশ ম্যাট্রিক্স",
-  "seed_default_trackers": "ডিফল্ট সিড ট্র্যাকার",
-  "seed_default_trackers-tips": "টরেন্ট সিড তৈরি করার সময় প্রদর্শিত ডিফল্ট ট্র্যাকার তালিকা (প্রতি লাইনে একটি ট্র্যাকার)",
-  "seed_format_policies": "সিড ফরম্যাট নীতিমালা",
-  "seed_single_direct_preview": "একক-ফাইল সিড সরাসরি প্রিভিউ",
-  "seed_site_url": "সিড সাইটের URL",
-  "seed_site_url-tips": "কনফিগার করা থাকলে তৈরি করা ট্রান্সফার সিড সোর্সে সংযুক্ত পাবলিক বেস URL",
   "settings_layout": "সেটিংসের বিন্যাস",
   "settings_layouts": {
     "list": "তালিকা",

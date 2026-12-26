@@ -163,8 +163,6 @@
     "device_id-tips": "DEVICEID-informasjonskapsel utstedt etter den andre enhetsbekreftelsen, behold den for å unngå ny bekreftelse",
     "family_id": "Familie ID",
     "family_transfer": "Familie overgang",
-    "generate_torrent": "Generer torrent",
-    "generate_torrent-tips": "Generer torrent-fil med CAS-utvidelse etter opplasting",
     "jg_open_id": "Jg open id",
     "jg_open_id-tips": "Valgfri push-id rapportert av den offisielle klienten",
     "login_type": "Innlogging type",

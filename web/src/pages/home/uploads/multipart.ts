@@ -1,7 +1,7 @@
 import { getSettingNumber, password } from "~/store"
 import { Resp } from "~/types"
 import { r } from "~/utils"
-import { seedUploadHeaders, SetUpload, Upload } from "./types"
+import { SetUpload, Upload } from "./types"
 import { calculateHash } from "./util"
 import { StreamUpload } from "./stream"
 
@@ -72,7 +72,6 @@ export const MultipartUpload: Upload = async (
   _asTask = false, // sessions are synchronous pipelines; As-Task does not apply
   overwrite = false,
   rapid = false,
-  seedOptions,
 ): Promise<Error | undefined> => {
   // a single-chunk multipart upload costs 3 requests where Stream costs 1,
   // and small files pass CDN body limits anyway — silently fall back
@@ -86,7 +85,6 @@ export const MultipartUpload: Upload = async (
       false,
       overwrite,
       rapid,
-      seedOptions,
     )
   }
 
@@ -100,7 +98,6 @@ export const MultipartUpload: Upload = async (
     "Last-Modified": file.lastModified,
     Password: password(),
     Overwrite: overwrite.toString(),
-    ...seedUploadHeaders(seedOptions),
   }
   if (rapid) {
     setUpload("status", "hashing")
@@ -142,7 +139,6 @@ export const MultipartUpload: Upload = async (
       false,
       overwrite,
       rapid,
-      seedOptions,
     )
   }
   const uploadId = session.upload_id

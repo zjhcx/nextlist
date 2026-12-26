@@ -27,7 +27,6 @@ type Addition struct {
 	FamilyTransfer  bool   `json:"family_transfer"`
 	RapidUpload     bool   `json:"rapid_upload"`
 	NoUseOcr        bool   `json:"no_use_ocr"`
-	GenerateTorrent bool   `json:"generate_torrent" help:"Generate torrent file with CAS extension after upload"`
 }
 
 var config = driver.Config{

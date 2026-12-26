@@ -46,7 +46,7 @@ jobs:
         run: python3 .github/scripts/test-prepared-frontend.py
 
       - name: Go test
-        run: go test ./internal/db/... ./internal/bootstrap/data/... ./internal/fs/... ./server/... ./pkg/torrent/...
+        run: go test ./internal/db/... ./internal/bootstrap/data/... ./internal/fs/... ./server/...
 
   build:
     needs: [frontend, test]

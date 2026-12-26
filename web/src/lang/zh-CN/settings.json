@@ -100,28 +100,6 @@
     "meilisearch": "Meilisearch",
     "none": "无"
   },
-  "seed_auto_generate_policy": "上传时自动生成种子",
-  "seed_auto_generate_policy-tips": "全局上传旁挂文件策略；可按存储类型叠加继承规则，同时保持安全默认值",
-  "seed_auto_generate_policys": {
-    "off": "关闭",
-    "on": "开启"
-  },
-  "seed_cas_direct_access": "CAS 直接访问",
-  "seed_cas_direct_access-tips": "打开单文件 CAS 种子时，立即将文件快速上传到同一文件夹，并预览还原后的文件",
-  "seed_default_format": "默认种子格式",
-  "seed_default_formats": {
-    "cas": "中央认证服务",
-    "oss": "对象存储服务",
-    "torrent": "种子"
-  },
-  "seed_default_matrix": "默认哈希矩阵",
-  "seed_default_matrix-tips": "生成传输种子时使用的默认右键哈希矩阵",
-  "seed_default_trackers": "种子默认 Tracker",
-  "seed_default_trackers-tips": "生成 Torrent 种子时提供的默认 Tracker 列表（每行一个 Tracker）",
-  "seed_format_policies": "种子格式策略",
-  "seed_single_direct_preview": "单文件种子直接预览",
-  "seed_site_url": "种子站点 URL",
-  "seed_site_url-tips": "配置后，生成的传输种子来源中将嵌入此公共基础 URL",
   "settings_layout": "设置布局",
   "settings_layouts": {
     "list": "列表",

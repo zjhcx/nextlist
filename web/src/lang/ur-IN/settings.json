@@ -100,28 +100,6 @@
     "meilisearch": "Meilisearch",
     "none": "کوئی نہیں"
   },
-  "seed_auto_generate_policy": "اپ لوڈ پر سیڈز خودکار طور پر بنائیں",
-  "seed_auto_generate_policy-tips": "عالمی اپ لوڈ سائیڈ کار پالیسی؛ محفوظ ڈیفالٹ بدلے بغیر اسٹوریج کے لحاظ سے وراثت کی تہیں شامل کی جا سکتی ہیں",
-  "seed_auto_generate_policys": {
-    "off": "بند",
-    "on": "چالو"
-  },
-  "seed_cas_direct_access": "سی اے ایس براہِ راست رسائی",
-  "seed_cas_direct_access-tips": "سنگل فائل CAS سیڈ کھولتے وقت، اسے فوراً اسی فولڈر میں ریپڈ اپ لوڈ کریں اور بحال شدہ فائل کا پیش منظر دیکھیں",
-  "seed_default_format": "ڈیفالٹ سیڈ فارمیٹ",
-  "seed_default_formats": {
-    "cas": "سی اے ایس",
-    "oss": "او ایس ایس",
-    "torrent": "ٹورینٹ"
-  },
-  "seed_default_matrix": "ڈیفالٹ ہیش میٹرکس",
-  "seed_default_matrix-tips": "ٹرانسفر سیڈز بنانے کے لیے دائیں کلک کا ڈیفالٹ ہیش میٹرکس",
-  "seed_default_trackers": "ڈیفالٹ سیڈ ٹریکرز",
-  "seed_default_trackers-tips": "ٹورینٹ سیڈز بناتے وقت پیش کی جانے والی ڈیفالٹ ٹریکر فہرست (ہر سطر میں ایک ٹریکر)",
-  "seed_format_policies": "سیڈ فارمیٹ پالیسیاں",
-  "seed_single_direct_preview": "سنگل فائل سیڈ کا براہِ راست پیش منظر",
-  "seed_site_url": "سیڈ سائٹ کا یو آر ایل",
-  "seed_site_url-tips": "کنفیگر ہونے پر، تیار کردہ ٹرانسفر سیڈ ذرائع میں شامل کیا جانے والا عوامی بنیادی یو آر ایل",
   "settings_layout": "ترتیبات کی ترتیب",
   "settings_layouts": {
     "list": "فہرست",

@@ -28,8 +28,7 @@
     "s3": "S3",
     "ftp": "FTP",
     "traffic": "Trafic",
-    "plugins": "Plugins",
-    "seed": "Graine"
+    "plugins": "Plugins"
   },
   "title": "Gestion OpenList",
   "not_admin": "Vous n'êtes pas un utilisateur admin, veuillez vous connecter avec un compte admin.",

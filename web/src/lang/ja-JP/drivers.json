@@ -163,8 +163,6 @@
     "device_id-tips": "2回目のデバイス認証後に発行されるDEVICEID Cookieです。再認証を避けるため、保持してください",
     "family_id": "ファミリーID",
     "family_transfer": "家族での送金",
-    "generate_torrent": "Torrent を生成",
-    "generate_torrent-tips": "CAS拡張子を持つファイルをアップロード後に生成する",
     "jg_open_id": "JgオープンID",
     "jg_open_id-tips": "公式クライアントから通知される任意のプッシュID",
     "login_type": "ログインタイプ",

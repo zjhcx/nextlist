@@ -163,8 +163,6 @@
     "device_id-tips": "Cookie DEVICEID yang diterbitkan setelah verifikasi perangkat kedua, simpan agar tidak perlu melakukan verifikasi lagi",
     "family_id": "ID keluarga",
     "family_transfer": "Transfer keluarga",
-    "generate_torrent": "Buat torrent",
-    "generate_torrent-tips": "Buat berkas torrent dengan ekstensi CAS setelah mengunggah",
     "jg_open_id": "ID Jg Open",
     "jg_open_id-tips": "ID push opsional yang dilaporkan oleh klien resmi",
     "login_type": "Jenis login",

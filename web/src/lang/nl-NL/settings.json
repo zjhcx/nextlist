@@ -100,28 +100,6 @@
     "meilisearch": "Meilisme",
     "none": "geen"
   },
-  "seed_auto_generate_policy": "Seeds automatisch genereren bij uploaden",
-  "seed_auto_generate_policy-tips": "Globaal sidecarbeleid voor uploads; opslag-specifieke overerving kan worden toegevoegd zonder de veilige standaardinstelling te wijzigen",
-  "seed_auto_generate_policys": {
-    "off": "Uit",
-    "on": "Aan"
-  },
-  "seed_cas_direct_access": "Directe CAS-toegang",
-  "seed_cas_direct_access-tips": "Wanneer u een CAS-seed met één bestand opent, wordt deze onmiddellijk snel geüpload naar dezelfde map en wordt een voorbeeldweergave van het herstelde bestand getoond",
-  "seed_default_format": "Standaard seedindeling",
-  "seed_default_formats": {
-    "cas": "CAS-formaat",
-    "oss": "OSS-formaat",
-    "torrent": "Torrentbestand"
-  },
-  "seed_default_matrix": "Standaard-hashmatrix",
-  "seed_default_matrix-tips": "Standaard-hashmatrix voor het genereren van transfers tijdens het aanmaken van seeds via het contextmenu",
-  "seed_default_trackers": "Standaardtrackers voor seeds",
-  "seed_default_trackers-tips": "Standaardlijst met trackers die wordt aangeboden bij het genereren van torrent-seeds (één tracker per regel)",
-  "seed_format_policies": "Seedindelingsbeleid",
-  "seed_single_direct_preview": "Directe voorbeeldweergave van seed met één bestand",
-  "seed_site_url": "Seedsite-URL",
-  "seed_site_url-tips": "Openbare basis-URL die wordt opgenomen in gegenereerde transfer-seedbronnen wanneer deze is geconfigureerd",
   "settings_layout": "Instellingen lay-out",
   "settings_layouts": {
     "list": "Klantenlijst",

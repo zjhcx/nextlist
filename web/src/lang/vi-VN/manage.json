@@ -28,8 +28,7 @@
     "s3": "S3",
     "ftp": "FTP",
     "traffic": "Lưu lượng",
-    "plugins": "Plugin",
-    "seed": "Hạt giống"
+    "plugins": "Plugin"
   },
   "title": "Quản lý OpenList",
   "not_admin": "Bạn không phải là quản trị viên, vui lòng đăng nhập bằng tài khoản quản trị viên.",

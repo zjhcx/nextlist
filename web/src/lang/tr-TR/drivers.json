@@ -163,8 +163,6 @@
     "device_id-tips": "İkinci cihaz doğrulamasından sonra verilen DEVICEID çerezidir; tekrar doğrulama yapmamak için bunu saklayın",
     "family_id": "Aile kimliği",
     "family_transfer": "Aile aktarımı",
-    "generate_torrent": "Torrent oluştur",
-    "generate_torrent-tips": "Yüklemeden sonra CAS uzantılı torrent dosyası oluştur",
     "jg_open_id": "Jg open kimliği",
     "jg_open_id-tips": "Resmî istemci tarafından bildirilen isteğe bağlı push kimliği",
     "login_type": "Oturum açma türü",

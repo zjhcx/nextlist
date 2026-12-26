@@ -100,28 +100,6 @@
     "meilisearch": "Meilisearch",
     "none": "없음"
   },
-  "seed_auto_generate_policy": "업로드 시 시드 자동 생성",
-  "seed_auto_generate_policy-tips": "전역 업로드 사이드카 정책이며, 안전한 기본값을 변경하지 않고 스토리지별 상속을 계층화할 수 있습니다",
-  "seed_auto_generate_policys": {
-    "off": "끔",
-    "on": "켬"
-  },
-  "seed_cas_direct_access": "CAS 직접 액세스",
-  "seed_cas_direct_access-tips": "단일 파일 CAS 시드를 열 때 즉시 동일한 폴더에 빠른 업로드하고 복원된 파일을 미리 봅니다",
-  "seed_default_format": "기본 시드 형식",
-  "seed_default_formats": {
-    "cas": "CAS",
-    "oss": "OSS",
-    "torrent": "토렌트"
-  },
-  "seed_default_matrix": "기본 해시 매트릭스",
-  "seed_default_matrix-tips": "전송 시드 생성 시 기본 마우스 오른쪽 버튼 클릭 해시 매트릭스",
-  "seed_default_trackers": "기본 시드 트래커",
-  "seed_default_trackers-tips": "토렌트 시드 생성 시 제공되는 기본 트래커 목록입니다(한 줄에 트래커 하나)",
-  "seed_format_policies": "시드 형식 정책",
-  "seed_single_direct_preview": "단일 파일 시드 직접 미리보기",
-  "seed_site_url": "시드 사이트 URL",
-  "seed_site_url-tips": "구성된 경우 생성된 전송 시드 소스에 삽입되는 공개 기본 URL",
   "settings_layout": "설정 레이아웃",
   "settings_layouts": {
     "list": "목록",

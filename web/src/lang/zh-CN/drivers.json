@@ -163,8 +163,6 @@
     "device_id-tips": "第二次设备验证后签发的 DEVICEID Cookie，请保留它以避免再次验证",
     "family_id": "家庭 ID",
     "family_transfer": "家庭传输",
-    "generate_torrent": "生成种子",
-    "generate_torrent-tips": "上传后生成带有 CAS 的 Torrent 文件",
     "jg_open_id": "Jg 开放 id",
     "jg_open_id-tips": "官方客户端报告的可选推送 id",
     "login_type": "登录类型",

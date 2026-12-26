@@ -100,28 +100,6 @@
     "meilisearch": "Meilisearch",
     "none": "Ingen"
   },
-  "seed_auto_generate_policy": "Skapa seeds automatiskt vid uppladdning",
-  "seed_auto_generate_policy-tips": "Global policy för sidofiler vid uppladdning; lagringsspecifik arvshantering kan läggas till utan att ändra det säkra standardvärdet",
-  "seed_auto_generate_policys": {
-    "off": "Av",
-    "on": "På"
-  },
-  "seed_cas_direct_access": "Direktåtkomst till CAS",
-  "seed_cas_direct_access-tips": "När ett CAS-seed med en fil öppnas laddas det omedelbart upp snabbt till samma mapp och den återställda filen förhandsvisas",
-  "seed_default_format": "Standardformat för seeds",
-  "seed_default_formats": {
-    "cas": "Kommaseparerad",
-    "oss": "Öppen källkod",
-    "torrent": "Torrent"
-  },
-  "seed_default_matrix": "Standardmatris för hashning",
-  "seed_default_matrix-tips": "Standardmatris för hashning som visas vid högerklick för att generera överföringsseeds",
-  "seed_default_trackers": "Standardspårare för seeds",
-  "seed_default_trackers-tips": "Standardlista över spårare som erbjuds när torrent-seeds genereras (en spårare per rad)",
-  "seed_format_policies": "Policyer för seedformat",
-  "seed_single_direct_preview": "Direktförhandsvisning av seed med en fil",
-  "seed_site_url": "URL till seedwebbplats",
-  "seed_site_url-tips": "Offentlig bas-URL som bäddas in i källorna för genererade överföringsseeds när den har konfigurerats",
   "settings_layout": "Inställningar layout",
   "settings_layouts": {
     "list": "Lista",
