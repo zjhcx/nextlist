@@ -38,7 +38,8 @@ import {
   onMount,
   Show,
 } from "solid-js"
-import { BoxWithFullScreen, EncodingSelect, MaybeLoading } from "~/components"
+import { BoxWithFullScreen, MaybeLoading } from "~/components"
+import { EncodingSelect } from "~/components/EncodingSelect"
 import { monaco, MonacoEditorLoader } from "~/components/MonacoEditor"
 import { useFetchText, useParseText, useRouter, useT, useUtil } from "~/hooks"
 import { StreamUpload } from "~/pages/home/uploads/stream"

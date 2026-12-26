@@ -4,10 +4,10 @@ import {
   getExpireDate,
   handleResp,
   makeTemplateData,
-  matchTemplate,
   r,
   randomPwd,
 } from "~/utils"
+import { matchTemplate } from "~/utils/template"
 import { batch, createSignal, Match, onCleanup, Switch } from "solid-js"
 import {
   Button,

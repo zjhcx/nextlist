@@ -28,7 +28,8 @@ import { FiUploadCloud } from "solid-icons/fi"
 import { FaSolidPuzzlePiece } from "solid-icons/fa"
 import { useManageTitle, useRouter, useT } from "~/hooks"
 import { PluginItem, Resp } from "~/types"
-import { handleResp, notify, parsePluginZip, pluginEngine, r } from "~/utils"
+import { handleResp, notify, pluginEngine, r } from "~/utils"
+import { parsePluginZip } from "~/utils/zip_plugin"
 
 const AddPlugin = () => {
   const t = useT()

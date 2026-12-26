@@ -1,5 +1,6 @@
 import { createResource } from "solid-js"
-import { Markdown, MaybeLoading } from "~/components"
+import { MaybeLoading } from "~/components"
+import { Markdown } from "~/components/Markdown"
 import { useT, useManageTitle } from "~/hooks"
 
 const fetchReadme = async () =>

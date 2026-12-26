@@ -8,26 +8,36 @@ const langs = import.meta.glob("~/lang/*/index.json", {
   import: "lang",
 })
 
-// glob search for all entry.ts files
-const entryModules = import.meta.glob<{ dict: RawDictionary }>(
-  "~/lang/*/entry.ts",
-)
-
 // Keep appearance translations independent of generated language entry files.
 const appearanceModules = import.meta.glob<Record<string, string>>(
   "~/lang/*/appearance.json",
-  { eager: true, import: "default" },
+  { import: "default" },
 )
-const appearanceDictionary = (locale: string) => {
-  const english = appearanceModules["/src/lang/en/appearance.json"] ?? {}
-  const translated =
-    appearanceModules[`/src/lang/${locale}/appearance.json`] ?? {}
-  return Object.fromEntries(
+const appearanceDictCache = new Map<string, Record<string, string>>()
+const fetchAppearanceDictionary = async (
+  locale: string,
+): Promise<Record<string, string>> => {
+  const cached = appearanceDictCache.get(locale)
+  if (cached) return cached
+
+  const loadLocale = async (code: string) => {
+    const loader = appearanceModules[`/src/lang/${code}/appearance.json`]
+    return loader ? await loader() : {}
+  }
+
+  const [english, translated] =
+    locale === "en"
+      ? [await loadLocale("en"), {}]
+      : await Promise.all([loadLocale("en"), loadLocale(locale)])
+
+  const merged = Object.fromEntries(
     Object.entries({ ...english, ...translated }).map(([key, value]) => [
       `appearance.${key}`,
       value,
     ]),
   )
+  appearanceDictCache.set(locale, merged)
+  return merged
 }
 
 // all available languages
@@ -66,10 +76,13 @@ let enDictCache: Dictionary | null = null
 
 const fetchEnDict = async (): Promise<Dictionary> => {
   if (!enDictCache) {
-    const dict: RawDictionary = (await import("~/lang/en/entry")).dict
+    const [mod, appearance] = await Promise.all([
+      import("~/lang/en/entry"),
+      fetchAppearanceDictionary("en"),
+    ])
     enDictCache = {
-      ...i18n.flatten(dict),
-      ...appearanceDictionary("en"),
+      ...i18n.flatten(mod.dict),
+      ...appearance,
     } as Dictionary
   }
   return enDictCache
@@ -78,22 +91,20 @@ const fetchEnDict = async (): Promise<Dictionary> => {
 // Fetch and flatten the dictionary, with English fallback
 const fetchDictionary = async (locale: Lang): Promise<Dictionary> => {
   try {
-    const dict: RawDictionary = (await import(`~/lang/${locale}/entry.ts`)).dict
-    const flatDict = i18n.flatten(dict)
-
-    // If not English, merge with English as fallback (English keys underneath, locale on top)
-    if (locale !== "en") {
-      const enDict = await fetchEnDict()
-      return {
-        ...enDict,
-        ...flatDict,
-        ...appearanceDictionary(locale),
-      } as Dictionary
+    if (locale === "en") {
+      return await fetchEnDict()
     }
-
+    // Fetch locale dictionary, English fallback, and appearance strings in parallel
+    const [mod, enDict, appearance] = await Promise.all([
+      import(`~/lang/${locale}/entry.ts`),
+      fetchEnDict(),
+      fetchAppearanceDictionary(locale),
+    ])
+    const flatDict = i18n.flatten(mod.dict as RawDictionary)
     return {
+      ...enDict,
       ...flatDict,
-      ...appearanceDictionary(locale),
+      ...appearance,
     } as Dictionary
   } catch (err) {
     console.error(`Error loading dictionary for locale: ${locale}`, err)

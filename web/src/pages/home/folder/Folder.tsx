@@ -14,14 +14,7 @@ import { useLink, useT } from "~/hooks"
 import { objStore, local } from "~/store"
 import { ObjType } from "~/types"
 import { bus } from "~/utils"
-import lightGallery from "lightgallery"
-import lgThumbnail from "lightgallery/plugins/thumbnail"
-import lgZoom from "lightgallery/plugins/zoom"
-import lgRotate from "lightgallery/plugins/rotate"
-import lgAutoplay from "lightgallery/plugins/autoplay"
-import lgFullscreen from "lightgallery/plugins/fullscreen"
-import "lightgallery/css/lightgallery-bundle.css"
-import { LightGallery } from "lightgallery/lightgallery"
+import type { LightGallery } from "lightgallery/lightgallery"
 import { Search } from "./Search"
 
 const ListLayout = lazy(() => import("./List"))
@@ -35,8 +28,28 @@ const Folder = () => {
   )
 
   let dynamicGallery: LightGallery | undefined
-  const initGallery = () => {
-    dynamicGallery = lightGallery(document.createElement("div"), {
+  let galleryInitPromise: Promise<LightGallery | undefined> | undefined
+  let disposed = false
+
+  const initGallery = async () => {
+    const [
+      { default: lightGallery },
+      { default: lgThumbnail },
+      { default: lgZoom },
+      { default: lgRotate },
+      { default: lgAutoplay },
+      { default: lgFullscreen },
+    ] = await Promise.all([
+      import("lightgallery"),
+      import("lightgallery/plugins/thumbnail"),
+      import("lightgallery/plugins/zoom"),
+      import("lightgallery/plugins/rotate"),
+      import("lightgallery/plugins/autoplay"),
+      import("lightgallery/plugins/fullscreen"),
+      import("lightgallery/css/lightgallery-bundle.css"),
+    ])
+    if (disposed) return undefined
+    const gallery = lightGallery(document.createElement("div"), {
       addClass: "lightgallery-container",
       dynamic: true,
       thumbnail: local["show_gallery_thumbnails"] === "visible",
@@ -50,20 +63,28 @@ const Folder = () => {
         }
       }),
     })
+    dynamicGallery = gallery
+    return gallery
   }
   createEffect(
     on([images, () => local["show_gallery_thumbnails"]], () => {
       dynamicGallery?.destroy()
       dynamicGallery = undefined
+      galleryInitPromise = undefined
     }),
   )
-  bus.on("gallery", (name) => {
+  bus.on("gallery", async (name) => {
     if (!dynamicGallery) {
-      initGallery()
+      if (!galleryInitPromise) {
+        galleryInitPromise = initGallery()
+      }
+      await galleryInitPromise
     }
-    dynamicGallery?.openGallery(images().findIndex((obj) => obj.name === name))
+    if (disposed || !dynamicGallery) return
+    dynamicGallery.openGallery(images().findIndex((obj) => obj.name === name))
   })
   onCleanup(() => {
+    disposed = true
     bus.off("gallery")
     dynamicGallery?.destroy()
   })

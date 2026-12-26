@@ -1,6 +1,6 @@
 import { naturalCompare } from "~/utils/str"
 import { cookieStorage, createStorageSignal } from "@solid-primitives/storage"
-import { createMemo, createSignal } from "solid-js"
+import { batch, createMemo, createSignal } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { Obj, ObjType, StoreObj } from "~/types"
 import { bus, log } from "~/utils"
@@ -135,16 +135,20 @@ export const selectIndex = (index: number, checked: boolean, one?: boolean) => {
     }
     const countUncheck = Math.abs(lastChecked.end - lastChecked.start)
     const signUncheck = Math.sign(lastChecked.end - lastChecked.start)
-    for (let i = 1; i <= countUncheck; ++i) {
-      setObjStore("objs", lastChecked.start + signUncheck * i, {
-        selected: false,
-      })
-    }
     const countCheck = Math.abs(index - lastChecked.start)
     const signCheck = Math.sign(index - lastChecked.start)
-    for (let i = 0; i <= countCheck; ++i) {
-      setObjStore("objs", lastChecked.start + signCheck * i, { selected: true })
-    }
+    batch(() => {
+      for (let i = 1; i <= countUncheck; ++i) {
+        setObjStore("objs", lastChecked.start + signUncheck * i, {
+          selected: false,
+        })
+      }
+      for (let i = 0; i <= countCheck; ++i) {
+        setObjStore("objs", lastChecked.start + signCheck * i, {
+          selected: true,
+        })
+      }
+    })
     lastChecked.end = index
   } else {
     setObjStore("objs", index, { selected: checked })
@@ -182,7 +186,14 @@ export const isIndeterminate = () => {
   return selectedNum() > 0 && selectedNum() < objStore.objs.length
 }
 
-const selectedNum = createMemo(() => selectedObjs().length)
+const selectedNum = createMemo(() => {
+  let count = 0
+  const objs = objStore.objs
+  for (let i = 0; i < objs.length; i++) {
+    if (objs[i].selected) count++
+  }
+  return count
+})
 
 export type LayoutType = "list" | "grid" | "image"
 const [pathname, setPathname] = createSignal<string>(location.pathname)
