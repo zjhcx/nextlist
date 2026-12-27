@@ -35,6 +35,39 @@ func TestDirectoryETagCompatibility(t *testing.T) {
 	}
 }
 
+func TestDirectoryCacheFirstWrite(t *testing.T) {
+	d := &listErrDriver{}
+	for _, remove := range []bool{false, true} {
+		input := directoryObjects(2)
+		dc := newDirectoryCache(input)
+		first := dc.GetSortedObjects(d)
+		dc.RemoveObject("missing")
+		if dc.objs != nil || dc.etag != "" {
+			t.Fatal("read-only listing allocated a writable copy or computed an ETag")
+		}
+		if got := dc.ETag(); got != ComputeDirETag(input) {
+			t.Fatalf("initial ETag = %q", got)
+		}
+		want := input[1:]
+		if remove {
+			dc.RemoveObject("0")
+		} else {
+			replacement := &model.Object{Name: "new"}
+			dc.UpdateObject("0", replacement)
+			want = []model.Obj{replacement, input[1]}
+		}
+		if first[0].GetName() != "0" || first[1].GetName() != "1" || input[0] != first[0] {
+			t.Fatal("first write changed the input or published snapshot")
+		}
+		if got := dc.ETag(); got != ComputeDirETag(want) {
+			t.Fatalf("stale ETag after write: %q", got)
+		}
+		if got := dc.GetSortedObjects(d); len(got) != len(want) || got[0] != want[0] {
+			t.Fatalf("unexpected listing after write: %v", got)
+		}
+	}
+}
+
 func TestDirectoryCacheConcurrent(t *testing.T) {
 	d := &listErrDriver{}
 	dc := newDirectoryCache(directoryObjects(512))
@@ -145,6 +178,15 @@ func TestNoCacheSkipsDirectoryETag(t *testing.T) {
 func BenchmarkDirectoryCache(b *testing.B) {
 	for _, n := range []int{100, 10000} {
 		d := &noCacheListDriver{listErrDriver{files: directoryObjects(n)}}
+		b.Run(fmt.Sprintf("Create/%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				dc := newDirectoryCache(d.files)
+				if got := dc.GetSortedObjects(d); len(got) != n {
+					b.Fatal(len(got))
+				}
+			}
+		})
 		b.Run(fmt.Sprintf("NoCache/%d", n), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {

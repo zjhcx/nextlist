@@ -18,15 +18,14 @@ func IsStorageSignEnabled(rawPath string) bool {
 	return storage != nil && storage.GetStorage().EnableSign
 }
 
+// ReadRestricted reports whether the user needs a path check for this metadata.
+// Internal requests (nil user) bypass per-user read restrictions.
+func ReadRestricted(user *model.User, meta *model.Meta) bool {
+	return user != nil && meta != nil && len(meta.ReadUsers) > 0 && !slices.Contains(meta.ReadUsers, user.ID)
+}
+
 func CanRead(user *model.User, meta *model.Meta, path string) bool {
-	// nil user is treated as internal/system context and bypasses per-user read restrictions
-	if user == nil {
-		return true
-	}
-	if meta != nil && len(meta.ReadUsers) > 0 && !slices.Contains(meta.ReadUsers, user.ID) && MetaCoversPath(meta.Path, path, meta.ReadUsersSub) {
-		return false
-	}
-	return true
+	return !ReadRestricted(user, meta) || !MetaCoversPath(meta.Path, path, meta.ReadUsersSub)
 }
 
 func CanWrite(user *model.User, meta *model.Meta, path string) bool {

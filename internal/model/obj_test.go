@@ -8,6 +8,46 @@ import (
 	"testing"
 )
 
+func TestObjMerge(t *testing.T) {
+	first := &Object{Name: "report"}
+	duplicate := &Object{Name: "report", IsFolder: true}
+	other := &Object{Name: "Report"}
+	hidden := &Object{Name: "secret.txt"}
+	om := NewObjMerge()
+	om.InitHideReg("^tmp\\.\n^secret")
+	om.Reset()
+	src := []Obj{first, hidden, duplicate}
+	got := om.Merge(src, duplicate, other, hidden)
+	if len(got) != 2 || got[0] != first || got[1] != other {
+		t.Fatalf("unexpected merge order or duplicates: %v", got)
+	}
+	got[0] = nil
+	if src[0] != first || len(om.Merge(src)) != 0 {
+		t.Fatal("merge changed the input or forgot previously seen names")
+	}
+	om.Reset()
+	if got := om.Merge(nil, hidden, duplicate); len(got) != 1 || got[0] != duplicate {
+		t.Fatalf("reset must preserve hide rules and clear names: %v", got)
+	}
+}
+
+func BenchmarkObjMerge(b *testing.B) {
+	for _, n := range []int{100, 10000} {
+		objs := make([]Obj, n)
+		for i := range objs {
+			objs[i] = &Object{Name: fmt.Sprintf("file-%d.txt", i)}
+		}
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if got := NewObjMerge().Merge(objs); len(got) != n {
+					b.Fatal(len(got))
+				}
+			}
+		})
+	}
+}
+
 // Keep the previous implementation as a reference for stability and compatibility.
 func extractFolderReference(objs []Obj, mode string) {
 	if mode == "" {

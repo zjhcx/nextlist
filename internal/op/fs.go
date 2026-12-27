@@ -91,13 +91,7 @@ func list(ctx context.Context, storage driver.Driver, path string, args model.Li
 		model.ExtractFolder(files, storage.GetStorage().ExtractFolder)
 
 		noCache := storage.Config().NoCache
-		var dc *directoryCache
-		if noCache || len(files) == 0 {
-			// No persistent entry, so no directory ETag is consumed.
-			dc = &directoryCache{sorted: newDirectorySnapshot(files)}
-		} else {
-			dc = newDirectoryCache(files)
-		}
+		dc := newDirectoryCache(files)
 		if !args.SkipHook && len(objsUpdateHooks) != 0 {
 			go func(reqPath string, files []model.Obj) {
 				HandleObjsUpdateHook(context.WithoutCancel(loadCtx), reqPath, files)

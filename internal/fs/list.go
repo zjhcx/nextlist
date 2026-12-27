@@ -53,8 +53,15 @@ func list(ctx context.Context, path string, args *ListArgs) ([]model.Obj, error)
 func filterReadableObjs(objs []model.Obj, user *model.User, reqPath string, parentMeta *model.Meta) ([]model.Obj, error) {
 	// Merge created a private slice. Compact it without touching op.List's
 	// shared directory snapshot or retaining discarded objects in the tail.
-	var result []model.Obj
-	unrestrictedFiles := user == nil || parentMeta == nil || len(parentMeta.ReadUsers) == 0
+	if len(objs) == 0 {
+		return nil, nil
+	}
+	if user == nil {
+		return objs, nil
+	}
+	result := objs[:0]
+	// Files share their parent's read list. Directories may override it.
+	restrictedFiles := common.ReadRestricted(user, parentMeta)
 	var paths [256]string
 	var isDir [len(paths)]bool
 	for chunk := range slices.Chunk(objs, len(paths)) {
@@ -65,29 +72,32 @@ func filterReadableObjs(objs []model.Obj, user *model.User, reqPath string, pare
 				dirs = append(dirs, path.Join(reqPath, obj.GetName()))
 			}
 		}
+		if len(dirs) == 0 && !restrictedFiles {
+			result = append(result, chunk...)
+			continue
+		}
 		op.PrefetchMetas(dirs)
 		for i, obj := range chunk {
-			var objPath string
-			meta := parentMeta
 			if isDir[i] {
-				objPath, dirs = dirs[0], dirs[1:]
-				var err error
-				meta, err = op.GetNearestMeta(objPath)
+				objPath := dirs[0]
+				dirs = dirs[1:]
+				meta, err := op.GetNearestMeta(objPath)
 				if err != nil && !errors.Is(err, errs.MetaNotFound) {
 					return result, err
 				}
-			} else if !unrestrictedFiles {
-				objPath = path.Join(reqPath, obj.GetName())
-			}
-			if common.CanRead(user, meta, objPath) {
-				if result == nil {
-					result = objs[:0]
+				if !common.CanRead(user, meta, objPath) {
+					continue
 				}
-				result = append(result, obj)
+			} else if restrictedFiles && common.MetaCoversPath(parentMeta.Path, path.Join(reqPath, obj.GetName()), parentMeta.ReadUsersSub) {
+				continue
 			}
+			result = append(result, obj)
 		}
 	}
 	clear(objs[len(result):])
+	if len(result) == 0 {
+		return nil, nil
+	}
 	return result, nil
 }
 

@@ -275,6 +275,34 @@ func (m *DirectoryMap) RecalculateDirSize() error {
 	return nil
 }
 
+// scanDirSize keeps only child names between batches. Close the directory
+// before descending so a deep tree does not hold one descriptor per level.
+func scanDirSize(dirname string) (int64, []string, error) {
+	dir, err := os.Open(dirname)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer dir.Close()
+	var fileSum int64
+	var children []string
+	for {
+		files, err := dir.Readdir(256)
+		for _, f := range files {
+			if f.IsDir() || (!f.Mode().IsRegular() && isSymlinkDir(f, filepath.Join(dirname, f.Name()))) {
+				children = append(children, f.Name())
+			} else {
+				fileSum += f.Size()
+			}
+		}
+		if err == io.EOF {
+			return fileSum, children, nil
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+	}
+}
+
 func (m *DirectoryMap) CalculateDirSize(dirname string) (int64, error) {
 	stack := []DirectoryTask{
 		{path: dirname},
@@ -304,33 +332,19 @@ func (m *DirectoryMap) CalculateDirSize(dirname string) (int64, error) {
 			continue
 		}
 
-		files, err := readDirUnsorted(task.path)
+		fileSum, children, err := scanDirSize(task.path)
 		if err != nil {
 			return 0, err
 		}
 
-		fileSum := int64(0)
-		directorySum := int64(0)
-
-		children := []string{}
-		queue := []DirectoryTask{}
-
-		for _, f := range files {
-			fullpath := filepath.Join(task.path, f.Name())
-			isFolder := f.IsDir() || isSymlinkDir(f, fullpath)
-
-			if isFolder {
-				if node, ok := m.Get(fullpath); ok {
-					directorySum += node.fileSum + node.directorySum
-				} else {
-					queue = append(queue, DirectoryTask{
-						path: fullpath,
-					})
-				}
-
-				children = append(children, f.Name())
+		var directorySum int64
+		var queue []DirectoryTask
+		for _, name := range children {
+			fullpath := filepath.Join(task.path, name)
+			if node, ok := m.Get(fullpath); ok {
+				directorySum += node.fileSum + node.directorySum
 			} else {
-				fileSum += f.Size()
+				queue = append(queue, DirectoryTask{path: fullpath})
 			}
 		}
 
@@ -368,39 +382,32 @@ func (m *DirectoryMap) UpdateDirSize(dirname string) (int64, error) {
 		return 0, fmt.Errorf("directory node not found")
 	}
 
-	files, err := readDir(dirname)
+	fileSum, children, err := scanDirSize(dirname)
 	if err != nil {
 		return 0, err
 	}
-	fileSum := int64(0)
-	directorySum := int64(0)
-
-	children := []string{}
-
-	for _, f := range files {
-		fullpath := filepath.Join(dirname, f.Name())
-		isFolder := f.IsDir() || isSymlinkDir(f, fullpath)
-
-		if isFolder {
-			if node, ok := m.Get(fullpath); ok {
-				directorySum += node.fileSum + node.directorySum
-			} else {
-				value, err := m.CalculateDirSize(fullpath)
-				if err != nil {
-					return 0, err
-				}
-				directorySum += value
-			}
-
-			children = append(children, f.Name())
+	// Sort only child names, not all file metadata. Binary search avoids a
+	// quadratic scan for removed directories without allocating another map.
+	slices.Sort(children)
+	var directorySum int64
+	for _, name := range children {
+		fullpath := filepath.Join(dirname, name)
+		if child, ok := m.Get(fullpath); ok {
+			directorySum += child.fileSum + child.directorySum
 		} else {
-			fileSum += f.Size()
+			value, err := m.CalculateDirSize(fullpath)
+			if err != nil {
+				return 0, err
+			}
+			directorySum += value
 		}
 	}
 
-	for _, c := range node.children {
-		if !slices.Contains(children, c) {
-			m.DeleteDirNode(filepath.Join(dirname, c))
+	if !slices.Equal(node.children, children) {
+		for _, c := range node.children {
+			if _, found := slices.BinarySearch(children, c); !found {
+				m.DeleteDirNode(filepath.Join(dirname, c))
+			}
 		}
 	}
 

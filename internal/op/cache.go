@@ -336,6 +336,8 @@ func (cm *CacheManager) ClearAll() {
 }
 
 type directoryCache struct {
+	// Keep only the immutable snapshot until the first write. Once allocated,
+	// objs preserves driver order independently of sorting the next snapshot.
 	objs   []model.Obj
 	sorted *directorySnapshot
 	etag   string
@@ -350,7 +352,23 @@ const (
 )
 
 func newDirectoryCache(objs []model.Obj) *directoryCache {
-	return &directoryCache{objs: objs, sorted: newDirectorySnapshot(objs), etag: ComputeDirETag(objs)}
+	return &directoryCache{sorted: newDirectorySnapshot(objs)}
+}
+
+// Caller holds dc.mu. Published snapshots must never be modified in place.
+func (dc *directoryCache) objects() []model.Obj {
+	if dc.objs == nil {
+		return dc.sorted.objs
+	}
+	return dc.objs
+}
+
+func (dc *directoryCache) prepareWrite() {
+	if dc.objs == nil {
+		dc.objs = make([]model.Obj, len(dc.sorted.objs), len(dc.sorted.objs)+1)
+		copy(dc.objs, dc.sorted.objs)
+	}
+	dc.etag = ""
 }
 
 // ETag returns the cached ETag for this directory snapshot.
@@ -364,7 +382,7 @@ func (dc *directoryCache) ETag() string {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	if dc.etag == "" {
-		dc.etag = ComputeDirETag(dc.objs)
+		dc.etag = ComputeDirETag(dc.objects())
 	}
 	return dc.etag
 }
@@ -372,10 +390,10 @@ func (dc *directoryCache) ETag() string {
 func (dc *directoryCache) RemoveObject(name string) {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
-	for i, obj := range dc.objs {
+	for i, obj := range dc.objects() {
 		if obj.GetName() == name {
+			dc.prepareWrite()
 			dc.objs = slices.Delete(dc.objs, i, i+1)
-			dc.etag = ""
 			dc.dirtyFlags |= dirtyRemove
 			break
 		}
@@ -385,7 +403,7 @@ func (dc *directoryCache) RemoveObject(name string) {
 func (dc *directoryCache) UpdateObject(oldName string, newObj model.Obj) {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
-	dc.etag = ""
+	dc.prepareWrite()
 	if oldName != "" {
 		for i, obj := range dc.objs {
 			if obj.GetName() == oldName {

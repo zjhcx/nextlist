@@ -10,8 +10,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/dlclark/regexp2"
 
-	mapset "github.com/deckarep/golang-set/v2"
-
 	"github.com/maruel/natural"
 )
 
@@ -213,40 +211,43 @@ func GetProvider(obj Obj) (string, bool) {
 	}
 }
 
-// Merge
 func NewObjMerge() *ObjMerge {
-	return &ObjMerge{
-		set: mapset.NewSet[string](),
-	}
+	return &ObjMerge{}
 }
 
+// ObjMerge tracks names across successive merges within one listing request.
 type ObjMerge struct {
 	regs []*regexp2.Regexp
-	set  mapset.Set[string]
+	seen map[string]struct{}
 }
 
-func (om *ObjMerge) Merge(objs []Obj, objs_ ...Obj) []Obj {
-	newObjs := make([]Obj, 0, len(objs)+len(objs_))
-	newObjs = om.insertObjs(om.insertObjs(newObjs, objs...), objs_...)
-	return newObjs
+func (om *ObjMerge) Merge(objs []Obj, extra ...Obj) []Obj {
+	n := len(objs) + len(extra)
+	if om.seen == nil && n != 0 {
+		om.seen = make(map[string]struct{}, n)
+	}
+	merged := make([]Obj, 0, n)
+	merged = om.insertObjs(merged, objs)
+	return om.insertObjs(merged, extra)
 }
 
-func (om *ObjMerge) insertObjs(objs []Obj, objs_ ...Obj) []Obj {
-	for _, obj := range objs_ {
-		if om.clickObj(obj) {
-			objs = append(objs, obj)
+func (om *ObjMerge) insertObjs(dst, src []Obj) []Obj {
+next:
+	for _, obj := range src {
+		name := obj.GetName()
+		for _, reg := range om.regs {
+			if match, _ := reg.MatchString(name); match {
+				continue next
+			}
+		}
+		// Detect a new key with a single map operation.
+		before := len(om.seen)
+		om.seen[name] = struct{}{}
+		if len(om.seen) != before {
+			dst = append(dst, obj)
 		}
 	}
-	return objs
-}
-
-func (om *ObjMerge) clickObj(obj Obj) bool {
-	for _, reg := range om.regs {
-		if isMatch, _ := reg.MatchString(obj.GetName()); isMatch {
-			return false
-		}
-	}
-	return om.set.Add(obj.GetName())
+	return dst
 }
 
 func (om *ObjMerge) InitHideReg(hides string) {
@@ -258,7 +259,7 @@ func (om *ObjMerge) InitHideReg(hides string) {
 }
 
 func (om *ObjMerge) Reset() {
-	om.set.Clear()
+	clear(om.seen)
 }
 
 type ObjMask uint8
