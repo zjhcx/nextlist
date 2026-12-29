@@ -138,6 +138,14 @@ export const ContextMenu = () => {
         >
           <ItemContent name="download" />
         </Item>
+        <Item
+          hidden={({ props }) => props.is_dir || isShare()}
+          onClick={() => {
+            bus.emit("tool", "file_info")
+          }}
+        >
+          <ItemContent name="file_info" />
+        </Item>
         <Submenu
           hidden={({ props }) => {
             return props.type !== ObjType.VIDEO

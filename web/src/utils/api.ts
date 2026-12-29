@@ -2,6 +2,7 @@ import axios, { CancelToken } from "axios"
 import {
   PEmptyResp,
   FsGetResp,
+  FsInfoResp,
   FsListResp,
   Obj,
   PResp,
@@ -25,6 +26,24 @@ export const fsGet = (
     },
     {
       cancelToken: cancelToken,
+    },
+  )
+}
+export const fsInfo = (
+  path: string,
+  password = "",
+  refresh = false,
+  cancelToken?: CancelToken,
+): Promise<FsInfoResp> => {
+  return r.post(
+    "/fs/info",
+    {
+      path,
+      password,
+      refresh,
+    },
+    {
+      cancelToken,
     },
   )
 }

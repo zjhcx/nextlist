@@ -17,6 +17,7 @@ import { LocalSettings } from "./LocalSettings"
 import { BackTop } from "./BackTop"
 import { Decompress } from "./Decompress"
 import { Share } from "./Share"
+import { FileInfoModal } from "./FileInfo"
 
 const Upload = lazy(() => import("../uploads/Upload"))
 
@@ -31,6 +32,7 @@ export const Modal = () => {
       <NewFile />
       <Mkdir />
       <Share />
+      <FileInfoModal />
       <RecursiveMove />
       <RemoveEmptyDirectory />
       <BatchRename />
