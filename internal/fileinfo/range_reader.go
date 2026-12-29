@@ -84,6 +84,21 @@ func (r *RangeChunkReader) BudgetRemaining() int64 {
 	return rem
 }
 
+var smallChunkKeys = func() [128]string {
+	var keys [128]string
+	for i := range keys {
+		keys[i] = strconv.Itoa(i)
+	}
+	return keys
+}()
+
+func chunkFlightKey(chunkIdx int64) string {
+	if chunkIdx >= 0 && chunkIdx < int64(len(smallChunkKeys)) {
+		return smallChunkKeys[chunkIdx]
+	}
+	return strconv.FormatInt(chunkIdx, 10)
+}
+
 func (r *RangeChunkReader) getChunk(chunkIdx int64) ([]byte, error) {
 	r.mu.Lock()
 	if data, ok := r.chunks[chunkIdx]; ok {
@@ -92,7 +107,7 @@ func (r *RangeChunkReader) getChunk(chunkIdx int64) ([]byte, error) {
 	}
 	r.mu.Unlock()
 
-	key := strconv.FormatInt(chunkIdx, 10)
+	key := chunkFlightKey(chunkIdx)
 	buf, err, _ := r.chunkFlight.Do(key, func() ([]byte, error) {
 		r.mu.Lock()
 		if data, ok := r.chunks[chunkIdx]; ok {
@@ -130,16 +145,21 @@ func (r *RangeChunkReader) getChunk(chunkIdx int64) ([]byte, error) {
 		}
 		defer rc.Close()
 
-		data, err := io.ReadAll(io.LimitReader(rc, length))
-		if err != nil {
+		data := make([]byte, length)
+		n, err := io.ReadFull(rc, data)
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 			return nil, err
 		}
+		data = data[:n]
 
 		r.mu.Lock()
 		r.readBytes += int64(len(data))
 		// Only cache full chunk or EOF-terminated tail chunk so partial budget reads
 		// don't poison later reads if budget were ever adjusted.
 		if int64(len(data)) == r.chunkSize || start+int64(len(data)) >= r.size {
+			if r.chunks == nil {
+				r.chunks = make(map[int64][]byte, 4)
+			}
 			r.chunks[chunkIdx] = data
 		}
 		r.mu.Unlock()
@@ -223,12 +243,27 @@ func (r *RangeChunkReader) Seek(offset int64, whence int) (int64, error) {
 }
 
 // ReadSlice fetches up to length bytes starting at offset.
+// When the slice falls within a single chunk, it returns a read-only subslice
+// of the cached chunk without allocating or copying.
 func (r *RangeChunkReader) ReadSlice(offset int64, length int64) ([]byte, error) {
 	if offset < 0 || offset >= r.size || length <= 0 {
 		return nil, io.EOF
 	}
 	if offset+length > r.size {
 		length = r.size - offset
+	}
+	chunkIdx := offset / r.chunkSize
+	inChunk := offset % r.chunkSize
+	if inChunk+length <= r.chunkSize {
+		chunk, err := r.getChunk(chunkIdx)
+		if err != nil {
+			return nil, err
+		}
+		if inChunk >= int64(len(chunk)) {
+			return nil, io.EOF
+		}
+		end := min(inChunk+length, int64(len(chunk)))
+		return chunk[inChunk:end], nil
 	}
 	buf := make([]byte, length)
 	n, err := r.ReadAt(buf, offset)
