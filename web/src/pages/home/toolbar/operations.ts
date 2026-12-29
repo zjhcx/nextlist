@@ -8,7 +8,7 @@ import { CgFileAdd, CgFolderAdd, CgFolderRemove } from "solid-icons/cg"
 import { AiOutlineCloudDownload } from "solid-icons/ai"
 import { ImMoveUp } from "solid-icons/im"
 import { BiRegularRename } from "solid-icons/bi"
-import { FiExternalLink } from "solid-icons/fi"
+import { FiExternalLink, FiInfo } from "solid-icons/fi"
 
 export interface Operations {
   [key: string]: {
@@ -19,6 +19,7 @@ export interface Operations {
 }
 export const operations: Operations = {
   open_with: { icon: FiExternalLink, color: "$info9" },
+  file_info: { icon: FiInfo, color: "$info9" },
   rename: { icon: CgRename, color: "$accent9" },
   copy: { icon: TbCopy, color: "$success9" },
   move: { icon: TbFileArrowRight, color: "$warning9" },

@@ -209,6 +209,7 @@ func admin(g *route.RouterGroup) {
 func fsAndShare(g *route.RouterGroup) {
 	g.Any("/list", handles.FsListSplit)
 	g.Any("/get", handles.FsGetSplit)
+	g.Any("/info", handles.FsInfoSplit)
 	a := g.Group("/archive")
 	a.Any("/meta", handles.FsArchiveMetaSplit)
 	a.Any("/list", handles.FsArchiveListSplit)
