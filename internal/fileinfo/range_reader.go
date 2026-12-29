@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strconv"
 	"sync"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/http_range"
+	"github.com/OpenListTeam/OpenList/v4/pkg/singleflight"
 )
 
 const (
@@ -31,10 +33,11 @@ type RangeChunkReader struct {
 	chunkSize int64
 	maxBytes  int64
 
-	mu        sync.Mutex
-	chunks    map[int64][]byte
-	readBytes int64
-	pos       int64
+	mu          sync.Mutex
+	chunks      map[int64][]byte
+	readBytes   int64
+	pos         int64
+	chunkFlight singleflight.Group[[]byte]
 }
 
 // NewRangeChunkReader creates a bounded, chunk-cached reader over rr.
@@ -87,56 +90,63 @@ func (r *RangeChunkReader) getChunk(chunkIdx int64) ([]byte, error) {
 		r.mu.Unlock()
 		return data, nil
 	}
-	start := chunkIdx * r.chunkSize
-	if start >= r.size {
-		r.mu.Unlock()
-		return nil, io.EOF
-	}
-	length := r.chunkSize
-	if start+length > r.size {
-		length = r.size - start
-	}
-	if r.readBytes >= r.maxBytes {
-		r.mu.Unlock()
-		return nil, ErrBudgetExceeded
-	}
-	if r.readBytes+length > r.maxBytes {
-		length = r.maxBytes - r.readBytes
-	}
 	r.mu.Unlock()
 
-	if err := r.ctx.Err(); err != nil {
-		return nil, err
-	}
+	key := strconv.FormatInt(chunkIdx, 10)
+	buf, err, _ := r.chunkFlight.Do(key, func() ([]byte, error) {
+		r.mu.Lock()
+		if data, ok := r.chunks[chunkIdx]; ok {
+			r.mu.Unlock()
+			return data, nil
+		}
+		start := chunkIdx * r.chunkSize
+		if start >= r.size {
+			r.mu.Unlock()
+			return nil, io.EOF
+		}
+		length := r.chunkSize
+		if start+length > r.size {
+			length = r.size - start
+		}
+		if r.readBytes >= r.maxBytes {
+			r.mu.Unlock()
+			return nil, ErrBudgetExceeded
+		}
+		if r.readBytes+length > r.maxBytes {
+			length = r.maxBytes - r.readBytes
+		}
+		r.mu.Unlock()
 
-	rc, err := r.rr.RangeRead(r.ctx, http_range.Range{
-		Start:  start,
-		Length: length,
+		if err := r.ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		rc, err := r.rr.RangeRead(r.ctx, http_range.Range{
+			Start:  start,
+			Length: length,
+		})
+		if err != nil {
+			return nil, err
+		}
+		defer rc.Close()
+
+		data, err := io.ReadAll(io.LimitReader(rc, length))
+		if err != nil {
+			return nil, err
+		}
+
+		r.mu.Lock()
+		r.readBytes += int64(len(data))
+		// Only cache full chunk or EOF-terminated tail chunk so partial budget reads
+		// don't poison later reads if budget were ever adjusted.
+		if int64(len(data)) == r.chunkSize || start+int64(len(data)) >= r.size {
+			r.chunks[chunkIdx] = data
+		}
+		r.mu.Unlock()
+
+		return data, nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	defer rc.Close()
-
-	buf, err := io.ReadAll(io.LimitReader(rc, length))
-	if err != nil {
-		return nil, err
-	}
-
-	r.mu.Lock()
-	if existing, ok := r.chunks[chunkIdx]; ok {
-		r.mu.Unlock()
-		return existing, nil
-	}
-	r.readBytes += int64(len(buf))
-	// Only cache full chunk or EOF-terminated tail chunk so partial budget reads
-	// don't poison later reads if budget were ever adjusted.
-	if int64(len(buf)) == r.chunkSize || start+int64(len(buf)) >= r.size {
-		r.chunks[chunkIdx] = buf
-	}
-	r.mu.Unlock()
-
-	return buf, nil
+	return buf, err
 }
 
 // ReadAt implements io.ReaderAt using aligned chunk fetches.
