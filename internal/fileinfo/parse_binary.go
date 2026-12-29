@@ -72,17 +72,24 @@ func shannonEntropy(data []byte) float64 {
 	if len(data) == 0 {
 		return 0
 	}
-	var counts [256]int
-	for _, b := range data {
-		counts[b]++
+	var counts [256]uint32
+	i := 0
+	for ; i+3 < len(data); i += 4 {
+		counts[data[i]]++
+		counts[data[i+1]]++
+		counts[data[i+2]]++
+		counts[data[i+3]]++
 	}
-	n := float64(len(data))
+	for ; i < len(data); i++ {
+		counts[data[i]]++
+	}
+	invN := 1.0 / float64(len(data))
 	var entropy float64
 	for _, c := range counts {
 		if c == 0 {
 			continue
 		}
-		p := float64(c) / n
+		p := float64(c) * invN
 		entropy -= p * math.Log2(p)
 	}
 	return entropy

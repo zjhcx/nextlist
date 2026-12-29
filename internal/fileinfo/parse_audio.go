@@ -10,41 +10,44 @@ import (
 )
 
 func parseAudio(r *RangeChunkReader, ext string, info *model.FileInfo, extra map[string]any) {
-	// First extract tags via github.com/dhowden/tag directly over RangeChunkReader.
-	if _, err := r.Seek(0, 0); err == nil {
-		if m, err := tag.ReadFrom(r); err == nil && m != nil {
-			if t := strings.TrimSpace(m.Title()); t != "" {
-				info.Title = t
-			}
-			if a := strings.TrimSpace(m.Artist()); a != "" {
-				info.Author = a
-			}
-			if al := strings.TrimSpace(m.Album()); al != "" {
-				info.Album = al
-			}
-			if g := strings.TrimSpace(m.Genre()); g != "" {
-				info.Genre = g
-			}
-			if y := m.Year(); y > 0 {
-				info.Year = y
-			}
-			if tr, total := m.Track(); tr > 0 {
-				info.Track = tr
-				if total > 0 {
-					extra["track_total"] = total
+	// Extract tags via github.com/dhowden/tag directly over RangeChunkReader.
+	// Skip WAV since dhowden/tag does not support RIFF/WAVE and would waste reads/allocs.
+	if ext != ".wav" && ext != ".wave" {
+		if _, err := r.Seek(0, 0); err == nil {
+			if m, err := tag.ReadFrom(r); err == nil && m != nil {
+				if t := strings.TrimSpace(m.Title()); t != "" {
+					info.Title = t
 				}
-			}
-			if c := strings.TrimSpace(m.Comment()); c != "" {
-				info.Description = c
-			}
-			if comp := strings.TrimSpace(m.Composer()); comp != "" {
-				extra["composer"] = comp
-			}
-			if aa := strings.TrimSpace(m.AlbumArtist()); aa != "" {
-				extra["album_artist"] = aa
-			}
-			if f := m.Format(); f != "" {
-				extra["tag_format"] = string(f)
+				if a := strings.TrimSpace(m.Artist()); a != "" {
+					info.Author = a
+				}
+				if al := strings.TrimSpace(m.Album()); al != "" {
+					info.Album = al
+				}
+				if g := strings.TrimSpace(m.Genre()); g != "" {
+					info.Genre = g
+				}
+				if y := m.Year(); y > 0 {
+					info.Year = y
+				}
+				if tr, total := m.Track(); tr > 0 {
+					info.Track = tr
+					if total > 0 {
+						extra["track_total"] = total
+					}
+				}
+				if c := strings.TrimSpace(m.Comment()); c != "" {
+					info.Description = c
+				}
+				if comp := strings.TrimSpace(m.Composer()); comp != "" {
+					extra["composer"] = comp
+				}
+				if aa := strings.TrimSpace(m.AlbumArtist()); aa != "" {
+					extra["album_artist"] = aa
+				}
+				if f := m.Format(); f != "" {
+					extra["tag_format"] = string(f)
+				}
 			}
 		}
 	}
