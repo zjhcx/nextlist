@@ -18,14 +18,15 @@ import (
 func Auth(allowDisabledGuest bool) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		token := string(c.GetHeader("Authorization"))
-		if subtle.ConstantTimeCompare([]byte(token), []byte(setting.GetStr(conf.Token))) == 1 {
+		adminToken := setting.GetStr(conf.Token)
+		if adminToken != "" && token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(adminToken)) == 1 {
 			admin, err := op.GetAdmin()
 			if err != nil {
 				common.ErrorDatabaseOrInternal(c, err)
 				return
 			}
 			ctx = common.ContentWithValues(ctx, conf.UserKey, admin)
-			log.Debugf("use admin token: %+v", admin)
+			log.Debugf("use admin token: id=%d username=%s", admin.ID, admin.Username)
 			c.Next(ctx)
 			return
 		}
@@ -41,7 +42,7 @@ func Auth(allowDisabledGuest bool) app.HandlerFunc {
 				return
 			}
 			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
-			log.Debugf("use empty token: %+v", guest)
+			log.Debugf("use empty token: id=%d username=%s", guest.ID, guest.Username)
 			c.Next(ctx)
 			return
 		}
@@ -68,7 +69,7 @@ func Auth(allowDisabledGuest bool) app.HandlerFunc {
 			return
 		}
 		ctx = common.ContentWithValues(ctx, conf.UserKey, user)
-		log.Debugf("use login token: %+v", user)
+		log.Debugf("use login token: id=%d username=%s", user.ID, user.Username)
 		c.Next(ctx)
 	}
 }

@@ -240,7 +240,7 @@ const Init = () => {
   }
 
   const submit = async () => {
-    if (password().length < 4) {
+    if (password().length < 6) {
       notify.error(t("init.password_too_short"))
       return
     }

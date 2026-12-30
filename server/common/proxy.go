@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"strings"
 
-	"maps"
-
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/net"
@@ -16,6 +14,32 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/stream"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 )
+
+var safeProxyResponseHeaders = map[string]struct{}{
+	"Accept-Ranges":    {},
+	"Cache-Control":    {},
+	"Content-Encoding": {},
+	"Content-Language": {},
+	"Content-Length":   {},
+	"Content-Range":    {},
+	"Content-Type":     {},
+	"Etag":             {},
+	"Expires":          {},
+	"Last-Modified":    {},
+	"Vary":             {},
+}
+
+func copySafeProxyHeaders(dst, src http.Header) {
+	for k, vals := range src {
+		ck := http.CanonicalHeaderKey(k)
+		if _, ok := safeProxyResponseHeaders[ck]; !ok {
+			continue
+		}
+		for _, v := range vals {
+			dst.Add(ck, v)
+		}
+	}
+}
 
 func Proxy(w http.ResponseWriter, r *http.Request, link *model.Link, file model.Obj) error {
 	// if link.MFile != nil {
@@ -54,7 +78,7 @@ func Proxy(w http.ResponseWriter, r *http.Request, link *model.Link, file model.
 	}
 	defer res.Body.Close()
 
-	maps.Copy(w.Header(), res.Header)
+	copySafeProxyHeaders(w.Header(), res.Header)
 	w.Header().Set("Content-Disposition", utils.GenerateContentDisposition(file.GetName()))
 	w.WriteHeader(res.StatusCode)
 	if r.Method == http.MethodHead {

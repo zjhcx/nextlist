@@ -1,6 +1,7 @@
 package model
 
 import (
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -87,7 +88,7 @@ func (u *User) ValidatePwdStaticHash(pwdStaticHash string) error {
 	if pwdStaticHash == "" {
 		return errs.EmptyPassword
 	}
-	if u.PwdHash != HashPwd(pwdStaticHash, u.Salt) {
+	if subtle.ConstantTimeCompare([]byte(u.PwdHash), []byte(HashPwd(pwdStaticHash, u.Salt))) != 1 {
 		return errs.WrongPassword
 	}
 	return nil

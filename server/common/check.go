@@ -1,9 +1,11 @@
 package common
 
 import (
+	"crypto/subtle"
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
@@ -12,6 +14,8 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/dlclark/regexp2"
 )
+
+const hideRegexTimeout = 50 * time.Millisecond
 
 func IsStorageSignEnabled(rawPath string) bool {
 	storage := op.GetBalancedStorage(rawPath)
@@ -54,7 +58,14 @@ func CanAccess(user *model.User, meta *model.Meta, reqPath string, password stri
 	if meta != nil && !user.CanSeeHides() && meta.Hide != "" &&
 		MetaCoversPath(meta.Path, path.Dir(reqPath), meta.HSub) { // the meta should apply to the parent of current path
 		for hide := range strings.SplitSeq(meta.Hide, "\n") {
-			re := regexp2.MustCompile(hide, regexp2.None)
+			if hide == "" {
+				continue
+			}
+			re, err := regexp2.Compile(hide, regexp2.None)
+			if err != nil {
+				continue
+			}
+			re.MatchTimeout = hideRegexTimeout
 			if isMatch, _ := re.MatchString(path.Base(reqPath)); isMatch {
 				return false
 			}
@@ -75,8 +86,8 @@ func CanAccess(user *model.User, meta *model.Meta, reqPath string, password stri
 	if !MetaCoversPath(meta.Path, reqPath, meta.PSub) {
 		return true
 	}
-	// validate password
-	return meta.Password == password
+	// validate password in constant time
+	return subtle.ConstantTimeCompare([]byte(meta.Password), []byte(password)) == 1
 }
 
 func MetaCoversPath(metaPath, reqPath string, applyToSubFolder bool) bool {

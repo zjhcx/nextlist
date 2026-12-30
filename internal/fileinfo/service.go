@@ -20,7 +20,12 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 )
 
-const extractTimeout = 30 * time.Second
+const (
+	extractTimeout     = 30 * time.Second
+	maxConcurrentInfos = 16
+)
+
+var extractSem = make(chan struct{}, maxConcurrentInfos)
 
 // Result wraps the extracted or cached FileInfo with request observability flags.
 type Result struct {
@@ -92,6 +97,14 @@ func Get(ctx context.Context, req Request) (*Result, error) {
 			}
 		}
 
+		// Bound concurrent detached extractions to avoid saturating storage bandwidth.
+		select {
+		case extractSem <- struct{}{}:
+			defer func() { <-extractSem }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+
 		// Detach from the initiating client's cancellation so coalesced waiters succeed.
 		workCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), extractTimeout)
 		defer cancel()
@@ -116,7 +129,7 @@ func Get(ctx context.Context, req Request) (*Result, error) {
 		link, _, err := fs.Link(workCtx, req.Path, req.LinkArgs)
 		if err != nil {
 			info.Status = model.FileInfoStatusPartial
-			info.ErrorMsg = err.Error()
+			info.ErrorMsg = "failed to resolve storage link"
 			_ = db.UpsertFileInfo(info)
 			return &Result{Info: info, Cached: false}, nil
 		}
@@ -130,7 +143,7 @@ func Get(ctx context.Context, req Request) (*Result, error) {
 		rr, err := stream.GetRangeReaderFromLink(effectiveSize, link)
 		if err != nil {
 			info.Status = model.FileInfoStatusPartial
-			info.ErrorMsg = err.Error()
+			info.ErrorMsg = "range reader unavailable"
 			_ = db.UpsertFileInfo(info)
 			return &Result{Info: info, Cached: false}, nil
 		}
@@ -139,7 +152,7 @@ func Get(ctx context.Context, req Request) (*Result, error) {
 
 		if err := db.UpsertFileInfo(info); err != nil {
 			// Still return extracted info even if DB persistence fails.
-			info.ErrorMsg = strings.TrimSpace(info.ErrorMsg + " (db save failed: " + err.Error() + ")")
+			info.ErrorMsg = strings.TrimSpace(info.ErrorMsg + " (db save failed)")
 		}
 		return &Result{
 			Info:   info,
