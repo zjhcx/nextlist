@@ -8,8 +8,6 @@ import Artplayer from "artplayer"
 import { type Option } from "artplayer/types/option"
 import { type Setting } from "artplayer/types/setting"
 import { type Events } from "artplayer/types/events"
-import artplayerProxyMediabunny from "~/components/artplayer-proxy-mediabunny"
-import { attachMediabunnyAudio } from "~/components/artplayer-proxy-mediabunny/AudioPatch"
 import { prefetchVideoChunks } from "~/components/artplayer-proxy-mediabunny/Prefetcher"
 import artplayerPluginDanmuku from "artplayer-plugin-danmuku"
 
@@ -34,20 +32,20 @@ function isMediaBunnyEnabled(): boolean {
 }
 import { type Option as DanmukuOption } from "artplayer-plugin-danmuku"
 import artplayerPluginAss from "~/components/artplayer-plugin-ass"
-import mpegts from "mpegts.js"
-import Hls from "hls.js"
+import type mpegts from "mpegts.js"
+import type Hls from "hls.js"
 import { currentLang } from "~/app/i18n"
 import { AutoHeightPlugin, VideoBox } from "./video_box"
 import { ArtPlayerIconsSubtitle } from "~/components/icons"
 import { useNavigate } from "@solidjs/router"
 import "./artplayer.css"
-import { registerAc3Decoder } from "@mediabunny/ac3"
 import { useT } from "~/hooks"
-// AC3 解码器改为按需注册：模块 import 期不产生任何副作用
+// AC3 解码器改为按需动态加载与注册：未启用 MediaBunny 时不下载该分包
 let ac3Registered = false
-function ensureAc3Decoder() {
+async function ensureAc3Decoder() {
   if (ac3Registered || !isMediaBunnyEnabled()) return
   ac3Registered = true
+  const { registerAc3Decoder } = await import("@mediabunny/ac3")
   registerAc3Decoder()
 }
 
@@ -79,9 +77,10 @@ const Preview = () => {
       )
     }
   }
+  let disposed = false
   let player: Artplayer
-  let flvPlayer: mpegts.Player
-  let hlsPlayer: Hls
+  let flvPlayer: mpegts.Player | undefined
+  let hlsPlayer: Hls | undefined
   let option: Option = {
     id: pathname(),
     container: "#video-player",
@@ -134,9 +133,6 @@ const Preview = () => {
     quality: [],
     // highlight: [],
     plugins: [AutoHeightPlugin],
-    ...(getMediaBunnyMode() === "full"
-      ? { proxy: artplayerProxyMediabunny() }
-      : {}),
     whitelist: [],
     settings: [],
     // subtitle:{}
@@ -149,35 +145,46 @@ const Preview = () => {
     type: ext(objStore.obj.name),
     customType: {
       flv: function (video: HTMLMediaElement, url: string) {
-        flvPlayer = mpegts.createPlayer(
-          {
-            type: "flv",
-            url: url,
-          },
-          { referrerPolicy: "same-origin" },
-        )
-        flvPlayer.attachMediaElement(video)
-        flvPlayer.load()
+        import("mpegts.js").then(({ default: mpegtsMod }) => {
+          if (disposed) return
+          flvPlayer?.destroy()
+          flvPlayer = mpegtsMod.createPlayer(
+            {
+              type: "flv",
+              url: url,
+            },
+            { referrerPolicy: "same-origin" },
+          )
+          flvPlayer.attachMediaElement(video)
+          flvPlayer.load()
+        })
       },
       m2ts: function (video: HTMLMediaElement, url: string) {
-        flvPlayer?.destroy()
-        flvPlayer = mpegts.createPlayer(
-          {
-            type: "m2ts",
-            url: url,
-          },
-          { referrerPolicy: "same-origin" },
-        )
-        flvPlayer.attachMediaElement(video)
-        flvPlayer.load()
+        import("mpegts.js").then(({ default: mpegtsMod }) => {
+          if (disposed) return
+          flvPlayer?.destroy()
+          flvPlayer = mpegtsMod.createPlayer(
+            {
+              type: "m2ts",
+              url: url,
+            },
+            { referrerPolicy: "same-origin" },
+          )
+          flvPlayer.attachMediaElement(video)
+          flvPlayer.load()
+        })
       },
       m3u8: function (video: HTMLMediaElement, url: string) {
-        hlsPlayer = new Hls()
-        hlsPlayer.loadSource(url)
-        hlsPlayer.attachMedia(video)
-        if (!video.src) {
-          video.src = url
-        }
+        import("hls.js").then(({ default: HlsMod }) => {
+          if (disposed) return
+          hlsPlayer?.destroy()
+          hlsPlayer = new HlsMod()
+          hlsPlayer.loadSource(url)
+          hlsPlayer.attachMedia(video)
+          if (!video.src) {
+            video.src = url
+          }
+        })
       },
     },
     lang: ["en", "zh-cn", "zh-tw"].includes(currentLang().toLowerCase())
@@ -374,7 +381,7 @@ const Preview = () => {
     },
   })
 
-  onMount(() => {
+  onMount(async () => {
     // Prefetch the first chunks of the original file.
     if (objStore.raw_url) {
       void prefetchVideoChunks(objStore.raw_url, {
@@ -382,11 +389,27 @@ const Preview = () => {
         timeoutMs: 3000,
       })
     }
-    ensureAc3Decoder()
+    const mode = getMediaBunnyMode()
+    if (mode !== "disabled") {
+      await ensureAc3Decoder()
+      if (mode === "full") {
+        const { default: artplayerProxyMediabunny } =
+          await import("~/components/artplayer-proxy-mediabunny")
+        if (disposed) return
+        option.proxy = artplayerProxyMediabunny()
+      }
+    }
+    if (disposed) return
     player = new Artplayer(option)
     // "仅音频"模式：原生 <video> 解码视频，mediabunny 只提供音轨
-    if (getMediaBunnyMode() === "audio_only" && objStore.raw_url) {
-      attachMediabunnyAudio(player, objStore.raw_url)
+    if (mode === "audio_only" && objStore.raw_url) {
+      import("~/components/artplayer-proxy-mediabunny/AudioPatch").then(
+        ({ attachMediabunnyAudio }) => {
+          if (!disposed) {
+            attachMediabunnyAudio(player, objStore.raw_url)
+          }
+        },
+      )
     }
     // 注意每个分支都要 break：旧代码缺少 break 导致 true 一路穿透并被重置为 false
     const auto_fullscreen = searchParams["auto_fullscreen"] === "true"
@@ -438,6 +461,7 @@ const Preview = () => {
     })
   })
   onCleanup(() => {
+    disposed = true
     if (player && player.video) player.video.src = ""
     player?.destroy()
     flvPlayer?.destroy()
