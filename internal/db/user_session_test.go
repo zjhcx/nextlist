@@ -9,7 +9,11 @@ import (
 func TestUserSessionIsolationAndRevocation(t *testing.T) {
 	old := db
 	db = openTestDB(t, "session_test_")
-	t.Cleanup(func() { db = old })
+	resetUserSessionCache()
+	t.Cleanup(func() {
+		resetUserSessionCache()
+		db = old
+	})
 	if err := db.AutoMigrate(&model.UserSession{}); err != nil {
 		t.Fatal(err)
 	}
@@ -52,5 +56,50 @@ func TestUserSessionIsolationAndRevocation(t *testing.T) {
 	}
 	if _, err := GetUserSession("current"); err == nil {
 		t.Fatal("revoked session still active")
+	}
+}
+
+func TestUserSessionTouchThrottle(t *testing.T) {
+	old := db
+	db = openTestDB(t, "session_touch_test_")
+	resetUserSessionCache()
+	t.Cleanup(func() {
+		resetUserSessionCache()
+		db = old
+	})
+	if err := db.AutoMigrate(&model.UserSession{}); err != nil {
+		t.Fatal(err)
+	}
+	stale := time.Now().Add(-2 * time.Minute)
+	s := model.UserSession{
+		ID:           "s1",
+		UserID:       1,
+		PwdTS:        10,
+		LastActiveAt: stale,
+		ExpiresAt:    time.Now().Add(time.Hour),
+	}
+	if err := CreateUserSession(&s); err != nil {
+		t.Fatal(err)
+	}
+
+	// First touch should persist to DB because last_active_at is > 1m old.
+	TouchUserSession("s1")
+	var got model.UserSession
+	if err := db.Where("id = ?", "s1").Take(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	firstTouch := got.LastActiveAt
+	if !firstTouch.After(stale) {
+		t.Fatalf("expected first touch to update LastActiveAt: got %v, stale %v", firstTouch, stale)
+	}
+
+	// Second touch within 1m should be throttled (no DB write).
+	TouchUserSession("s1")
+	var got2 model.UserSession
+	if err := db.Where("id = ?", "s1").Take(&got2).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !got2.LastActiveAt.Equal(firstTouch) {
+		t.Fatalf("expected second touch to be throttled: first=%v second=%v", firstTouch, got2.LastActiveAt)
 	}
 }
