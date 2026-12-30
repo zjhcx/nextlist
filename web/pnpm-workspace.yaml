@@ -10,3 +10,11 @@ patchedDependencies:
   # if https://github.com/chenxch/vite-plugin-dynamic-base/pull/36 is merged,
   # this patch can be removed
   vite-plugin-dynamic-base: patches/vite-plugin-dynamic-base.patch
+overrides:
+  seroval: ">=1.6.8"
+  follow-redirects: ">=1.16.2"
+  dompurify: ">=3.5.0"
+  devalue: ">=5.9.3"
+  parse5: ">=8.1.1"
+  source-map-js: ">=1.2.2"
+  "@vue/server-renderer": ">=3.5.42"
