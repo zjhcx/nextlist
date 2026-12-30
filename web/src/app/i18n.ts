@@ -2,11 +2,20 @@ import * as i18n from "@solid-primitives/i18n"
 import { createResource, createSignal } from "solid-js"
 export { i18n }
 
-// glob search by Vite
-const langs = import.meta.glob("~/lang/*/index.json", {
+// Use ?raw so index.json metadata stays inlined in the entry chunk instead of
+// sharing module IDs with dynamic lang/*/entry.ts imports (which emitted 21
+// modulepreload chunks in index.html).
+const rawLangs = import.meta.glob<string>("~/lang/*/index.json", {
   eager: true,
-  import: "lang",
+  query: "?raw",
+  import: "default",
 })
+const langs: Record<string, string> = Object.fromEntries(
+  Object.entries(rawLangs).map(([path, raw]) => [
+    path,
+    (JSON.parse(raw) as { lang: string }).lang,
+  ]),
+)
 
 // Keep appearance translations independent of generated language entry files.
 const appearanceModules = import.meta.glob<Record<string, string>>(

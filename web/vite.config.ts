@@ -32,6 +32,45 @@ function fixLegacyPolyfillDataSrc(): Plugin {
   }
 }
 
+// monaco-editor >=0.57 worker wrappers load from vs/assets/*.worker-*.js;
+// vs/language/** holds unused duplicate legacy workers (~7.7 MB), and *.d.ts
+// files are not needed at runtime. Prune them in closeBundle so
+// vite-plugin-static-copy preserves the exact vs/ directory structure.
+function pruneUnusedStaticAssets(): Plugin {
+  let outDir = "dist"
+  return {
+    name: "prune-unused-static-assets",
+    apply: "build",
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir)
+    },
+    async closeBundle() {
+      const fs = await import("fs/promises")
+      const monacoDir = path.join(outDir, "static", "monaco-editor")
+      await fs.rm(path.join(monacoDir, "vs", "language"), {
+        recursive: true,
+        force: true,
+      })
+      const removeDts = async (dir: string) => {
+        const entries = await fs
+          .readdir(dir, { withFileTypes: true })
+          .catch(() => [])
+        for (const entry of entries) {
+          const full = path.join(dir, entry.name)
+          if (entry.isDirectory()) {
+            await removeDts(full)
+          } else if (entry.name.endsWith(".d.ts")) {
+            await fs.rm(full, { force: true })
+          }
+        }
+      }
+      await removeDts(monacoDir)
+    },
+  }
+}
+
+const enableLegacy = process.env.VITE_LEGACY === "true"
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -42,9 +81,11 @@ export default defineConfig({
   },
   plugins: [
     solidPlugin(),
-    legacy({
-      targets: ["defaults"],
-    }),
+    enableLegacy
+      ? legacy({
+          targets: ["defaults"],
+        })
+      : null,
     dynamicBase({
       // dynamic public path var string, default window.__dynamic_base__
       publicPath: "window.__dynamic_base__",
@@ -66,7 +107,9 @@ export default defineConfig({
               dest: "static/katex",
             },
             {
-              src: "node_modules/katex/dist/fonts/*",
+              // katex.min.css prefers .woff2 first in every @font-face rule;
+              // modern browsers do not need legacy .woff/.ttf copies (~800 KB).
+              src: "node_modules/katex/dist/fonts/*.woff2",
               dest: "static/katex/fonts",
             },
             {
@@ -88,7 +131,8 @@ export default defineConfig({
           ],
         })
       : null,
-    fixLegacyPolyfillDataSrc(),
+    process.env.VITE_LITE !== "true" ? pruneUnusedStaticAssets() : null,
+    enableLegacy ? fixLegacyPolyfillDataSrc() : null,
   ],
   base: process.env.NODE_ENV === "production" ? "/__dynamic_base__/" : "/",
   // base: "/",

@@ -288,7 +288,7 @@ export function Markdown(props: {
             }
           })
         if (codeEls.length > 0) {
-          const { default: hljs } = await import("highlight.js")
+          const { default: hljs } = await import("highlight.js/lib/common")
           for (const { el, lang } of codeEls) {
             if (hljs.getLanguage(lang)) {
               hljs.highlightElement(el)
