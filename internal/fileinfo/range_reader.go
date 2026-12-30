@@ -249,7 +249,7 @@ func (r *RangeChunkReader) ReadSlice(offset int64, length int64) ([]byte, error)
 	if offset < 0 || offset >= r.size || length <= 0 {
 		return nil, io.EOF
 	}
-	if offset+length > r.size {
+	if length > r.size-offset {
 		length = r.size - offset
 	}
 	chunkIdx := offset / r.chunkSize
