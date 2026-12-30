@@ -19,6 +19,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/fs"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server"
+	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/OpenListTeam/OpenList/v4/server/middlewares"
 	"github.com/OpenListTeam/sftpd-openlist"
 	"github.com/cloudwego/hertz/pkg/app"
@@ -97,6 +98,16 @@ func newHertzEngine(opts ...hertzconfig.Option) *hertzserver.Hertz {
 	}
 	baseOpts = append(baseOpts, opts...)
 	h := hertzserver.New(baseOpts...)
+	if conf.Conf != nil {
+		if resolver, err := common.NewClientIPResolver(conf.Conf.TrustedProxies, conf.Conf.ClientIPHeader); err != nil {
+			log.Errorf("invalid trusted_proxies config, falling back to direct remote IP: %v", err)
+			if fallback, ferr := common.NewClientIPResolver(nil, ""); ferr == nil {
+				h.Engine.SetClientIPFunc(fallback)
+			}
+		} else {
+			h.Engine.SetClientIPFunc(resolver)
+		}
+	}
 	if conf.Conf.Log.Filter.Enable {
 		h.Use(middlewares.FilteredLogger())
 	} else if conf.Conf.Log.Enable {

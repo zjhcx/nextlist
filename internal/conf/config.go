@@ -139,6 +139,8 @@ type Config struct {
 	MCP                   MCP         `json:"mcp" envPrefix:"MCP_"`
 	LastLaunchedVersion   string      `json:"last_launched_version"`
 	ProxyAddress          string      `json:"proxy_address" env:"PROXY_ADDRESS"`
+	TrustedProxies        []string    `json:"trusted_proxies" env:"TRUSTED_PROXIES"`
+	ClientIPHeader        string      `json:"client_ip_header" env:"CLIENT_IP_HEADER"`
 }
 
 func DefaultConfig(dataDir string) *Config {
