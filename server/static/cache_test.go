@@ -42,7 +42,7 @@ func TestRenderCustomizeFooter(t *testing.T) {
 	}
 	content := `<a href="https://example.com">ICP 123456</a>`
 	got := renderCustomizeFooter(content)
-	want := `<footer class="custom-footer" style="width:100%;padding:0 1rem 1rem;text-align:center;font-size:0.875rem;">` + content + `</footer>`
+	want := `<footer class="custom-footer" style="position:relative;z-index:1;width:100%;padding:0 1rem 1rem;text-align:center;font-size:0.875rem;">` + content + `</footer>`
 	if got != want {
 		t.Fatalf("renderCustomizeFooter() = %q, want %q", got, want)
 	}
