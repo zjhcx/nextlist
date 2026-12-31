@@ -84,10 +84,6 @@
 .hope-ui-dark .appearance-background {
   background-color: #1c1c1c;
 }
-.custom-footer {
-  position: relative;
-  z-index: 1;
-}
 #root .header,
 #root .obj-box,
 #root .nav,

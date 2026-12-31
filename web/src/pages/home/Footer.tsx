@@ -1,4 +1,4 @@
-import { Anchor, HStack, VStack } from "@hope-ui/solid"
+import { Anchor, Box, HStack, VStack } from "@hope-ui/solid"
 import { Link } from "@solidjs/router"
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
 import { AnchorWithBase } from "~/components"
@@ -12,10 +12,16 @@ interface DownloadStats {
   download_bytes: number
 }
 
+const getCustomFooterHtml = () => {
+  const tpl = document.getElementById("custom-footer-template")
+  return tpl instanceof HTMLTemplateElement ? tpl.innerHTML : ""
+}
+
 export const Footer = () => {
   const t = useT()
   const showStats = () => getSettingBool("show_download_stats")
   const [stats, setStats] = createSignal<DownloadStats | null>(null)
+  const customFooterHtml = getCustomFooterHtml()
 
   createEffect(() => {
     if (!showStats()) {
@@ -72,6 +78,14 @@ export const Footer = () => {
           {t(UserMethods.is_guest(me()) ? "login.login" : "home.footer.manage")}
         </AnchorWithBase>
       </HStack>
+      <Show when={customFooterHtml}>
+        <Box
+          class="custom-footer"
+          fontSize="$sm"
+          textAlign="center"
+          innerHTML={customFooterHtml}
+        />
+      </Show>
     </VStack>
   )
 }
