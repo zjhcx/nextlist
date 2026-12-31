@@ -217,7 +217,7 @@ func renderCustomizeFooter(content string) string {
 	if strings.TrimSpace(content) == "" {
 		return ""
 	}
-	return `<footer class="custom-footer" style="position:relative;z-index:1;width:100%;padding:0 1rem 1rem;text-align:center;font-size:0.875rem;">` + content + `</footer>`
+	return `<template id="custom-footer-template">` + content + `</template>`
 }
 
 func applyCustomHTML(manageHTML, customizeHead, footerHTML, customizeBody string) string {
