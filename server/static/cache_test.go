@@ -77,3 +77,69 @@ func TestApplyCustomHTMLAndCacheFooter(t *testing.T) {
 		t.Fatalf("cleared HTML = %q, want empty placeholders removed", cleared)
 	}
 }
+
+func TestApplyCustomHTMLOrderAndMissing(t *testing.T) {
+	noMarkers := `<html><body>ok</body></html>`
+	if got := applyCustomHTML(noMarkers, "H", "F", "B"); got != noMarkers {
+		t.Fatalf("no markers = %q, want %q", got, noMarkers)
+	}
+
+	reversed := `<!-- customize body -->:<!-- customize footer -->:<!-- customize head -->`
+	if got := applyCustomHTML(reversed, "H", "F", "B"); got != "B:F:H" {
+		t.Fatalf("reversed = %q, want B:F:H", got)
+	}
+
+	partial := `<div><!-- customize footer --></div>`
+	if got := applyCustomHTML(partial, "H", "<span>hi</span>", "B"); got != `<div><span>hi</span></div>` {
+		t.Fatalf("partial = %q, want <div><span>hi</span></div>", got)
+	}
+}
+
+func TestWriteWebCacheSkipsUnchanged(t *testing.T) {
+	previousDir := conf.DataDir
+	conf.DataDir = t.TempDir()
+	t.Cleanup(func() {
+		conf.DataDir = previousDir
+		cacheWriteMu.Lock()
+		lastCachedDir = ""
+		clear(lastCachedFiles)
+		cacheWriteMu.Unlock()
+	})
+
+	state1 := &renderedHTML{
+		index:  `<html>index1</html>`,
+		manage: `<html>manage1</html>`,
+		footer: `<footer>f1</footer>`,
+	}
+	writeWebCache(state1)
+
+	footerPath := filepath.Join(conf.DataDir, "cache", "web", "footer.html")
+	info1, err := os.Stat(footerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Update index only; footer.html must not be rewritten.
+	state2 := &renderedHTML{
+		index:  `<html>index2</html>`,
+		manage: `<html>manage1</html>`,
+		footer: `<footer>f1</footer>`,
+	}
+	writeWebCache(state2)
+
+	info2, err := os.Stat(footerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info1.ModTime().Equal(info2.ModTime()) {
+		t.Fatalf("unchanged footer.html was rewritten: %v -> %v", info1.ModTime(), info2.ModTime())
+	}
+
+	gotIndex, err := os.ReadFile(filepath.Join(conf.DataDir, "cache", "web", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotIndex) != state2.index {
+		t.Fatalf("index.html = %q, want %q", gotIndex, state2.index)
+	}
+}
