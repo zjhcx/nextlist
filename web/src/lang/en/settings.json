@@ -11,6 +11,8 @@
   "auto_update_index": "Auto update index",
   "copy_task_threads_num": "Copy task threads num",
   "customize_body": "Customize body",
+  "customize_footer": "Customize footer",
+  "customize_footer-tips": "Supports HTML; cached as a server-side HTML file and injected at the bottom of the page (leave empty to hide)",
   "customize_head": "Customize head",
   "decompress_download_task_threads_num": "Decompress download task threads num",
   "decompress_upload_task_threads_num": "Decompress upload task threads num",

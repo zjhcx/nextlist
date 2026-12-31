@@ -124,6 +124,7 @@ func UpdateIndex() {
 	logo := strings.Split(setting.GetStr(conf.Logo), "\n")[0]
 	title := setting.GetStr(conf.SiteTitle)
 	customizeHead := setting.GetStr(conf.CustomizeHead)
+	customizeFooter := setting.GetStr(conf.CustomizeFooter)
 	customizeBody := setting.GetStr(conf.CustomizeBody)
 	mainColor := setting.GetStr(conf.MainColor)
 	replaceMap1 := map[string]string{
@@ -148,17 +149,33 @@ func UpdateIndex() {
 	}
 	injected := strings.Replace(conf.RawIndexHtml, "</head>", "<script>window.OPENLIST_SETTINGS="+string(payload)+";</script></head>", 1)
 	conf.ManageHtml = replaceStrings(injected, replaceMap1)
-	replaceMap2 := map[string]string{
-		"<!-- customize head -->": customizeHead,
-		"<!-- customize body -->": customizeBody,
-	}
-	conf.IndexHtml = replaceStrings(conf.ManageHtml, replaceMap2)
-	for name, content := range map[string]string{"index.html": conf.IndexHtml, "manage.html": conf.ManageHtml} {
+	footerHTML := renderCustomizeFooter(customizeFooter)
+	conf.IndexHtml = applyCustomHTML(conf.ManageHtml, customizeHead, footerHTML, customizeBody)
+	for name, content := range map[string]string{
+		"index.html":  conf.IndexHtml,
+		"manage.html": conf.ManageHtml,
+		"footer.html": footerHTML,
+	} {
 		if err := cacheHTML(name, content); err != nil {
 			utils.Log.Errorf("Failed to cache %s: %v", name, err)
 		}
 	}
 	utils.Log.Debug("Index.html update completed")
+}
+
+func renderCustomizeFooter(content string) string {
+	if strings.TrimSpace(content) == "" {
+		return ""
+	}
+	return `<footer class="custom-footer" style="width:100%;padding:0 1rem 1rem;text-align:center;font-size:0.875rem;">` + content + `</footer>`
+}
+
+func applyCustomHTML(manageHTML, customizeHead, footerHTML, customizeBody string) string {
+	return replaceStrings(manageHTML, map[string]string{
+		"<!-- customize head -->":   customizeHead,
+		"<!-- customize footer -->": footerHTML,
+		"<!-- customize body -->":   customizeBody,
+	})
 }
 
 func cacheHTML(name, content string) error {

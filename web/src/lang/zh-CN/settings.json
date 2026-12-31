@@ -11,6 +11,8 @@
   "auto_update_index": "自动更新索引",
   "copy_task_threads_num": "复制任务线程数",
   "customize_body": "自定义内容",
+  "customize_footer": "自定义页脚",
+  "customize_footer-tips": "支持 HTML，由服务端缓存为 HTML 文件并注入页面底部（留空不显示）",
   "customize_head": "自定义头部",
   "decompress_download_task_threads_num": "解压下载任务线程数",
   "decompress_upload_task_threads_num": "解压上传任务线程数",
