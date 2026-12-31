@@ -46,6 +46,7 @@ const (
 	HideFiles               = "hide_files"
 	CustomizeHead           = "customize_head"
 	CustomizeBody           = "customize_body"
+	CustomizeFooter         = "customize_footer"
 	LinkExpiration          = "link_expiration"
 	SignAll                 = "sign_all"
 	PrivacyRegs             = "privacy_regs"
