@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
@@ -114,11 +115,21 @@ func initIndex(siteConfig SiteConfig) {
 	UpdateIndex()
 }
 
-var indexUpdateMu sync.RWMutex
+type renderedHTML struct {
+	index  string
+	manage string
+	footer string
+}
+
+var (
+	indexUpdateMu   sync.RWMutex
+	cacheWriteMu    sync.Mutex
+	renderedState   atomic.Pointer[renderedHTML]
+	lastCachedDir   string
+	lastCachedFiles = make(map[string]string, 3)
+)
 
 func UpdateIndex() {
-	indexUpdateMu.Lock()
-	defer indexUpdateMu.Unlock()
 	utils.Log.Debug("Updating index.html with settings...")
 	favicon := setting.GetStr(conf.Favicon)
 	logo := strings.Split(setting.GetStr(conf.Logo), "\n")[0]
@@ -148,19 +159,58 @@ func UpdateIndex() {
 		return
 	}
 	injected := strings.Replace(conf.RawIndexHtml, "</head>", "<script>window.OPENLIST_SETTINGS="+string(payload)+";</script></head>", 1)
-	conf.ManageHtml = replaceStrings(injected, replaceMap1)
+	manageHTML := replaceStrings(injected, replaceMap1)
 	footerHTML := renderCustomizeFooter(customizeFooter)
-	conf.IndexHtml = applyCustomHTML(conf.ManageHtml, customizeHead, footerHTML, customizeBody)
-	for name, content := range map[string]string{
-		"index.html":  conf.IndexHtml,
-		"manage.html": conf.ManageHtml,
-		"footer.html": footerHTML,
-	} {
-		if err := cacheHTML(name, content); err != nil {
-			utils.Log.Errorf("Failed to cache %s: %v", name, err)
+	indexHTML := applyCustomHTML(manageHTML, customizeHead, footerHTML, customizeBody)
+	state := &renderedHTML{
+		index:  indexHTML,
+		manage: manageHTML,
+		footer: footerHTML,
+	}
+
+	// Publish in-memory HTML immediately without holding any lock during disk I/O.
+	indexUpdateMu.Lock()
+	conf.ManageHtml = manageHTML
+	conf.IndexHtml = indexHTML
+	renderedState.Store(state)
+	indexUpdateMu.Unlock()
+
+	writeWebCache(nil)
+	utils.Log.Debug("Index.html update completed")
+}
+
+func writeWebCache(state *renderedHTML) {
+	cacheWriteMu.Lock()
+	defer cacheWriteMu.Unlock()
+	if state == nil {
+		state = renderedState.Load()
+		if state == nil {
+			return
 		}
 	}
-	utils.Log.Debug("Index.html update completed")
+	dir := filepath.Join(conf.DataDir, "cache", "web")
+	if lastCachedDir != dir {
+		clear(lastCachedFiles)
+		lastCachedDir = dir
+	}
+	files := [3]struct {
+		name    string
+		content string
+	}{
+		{name: "index.html", content: state.index},
+		{name: "manage.html", content: state.manage},
+		{name: "footer.html", content: state.footer},
+	}
+	for _, f := range files {
+		if prev, ok := lastCachedFiles[f.name]; ok && prev == f.content {
+			continue
+		}
+		if err := cacheHTML(f.name, f.content); err != nil {
+			utils.Log.Errorf("Failed to cache %s: %v", f.name, err)
+			continue
+		}
+		lastCachedFiles[f.name] = f.content
+	}
 }
 
 func renderCustomizeFooter(content string) string {
@@ -171,11 +221,55 @@ func renderCustomizeFooter(content string) string {
 }
 
 func applyCustomHTML(manageHTML, customizeHead, footerHTML, customizeBody string) string {
-	return replaceStrings(manageHTML, map[string]string{
-		"<!-- customize head -->":   customizeHead,
-		"<!-- customize footer -->": footerHTML,
-		"<!-- customize body -->":   customizeBody,
-	})
+	const (
+		headMarker   = "<!-- customize head -->"
+		footerMarker = "<!-- customize footer -->"
+		bodyMarker   = "<!-- customize body -->"
+	)
+	type replacement struct {
+		pos int
+		end int
+		val string
+	}
+	var reps [3]replacement
+	n := 0
+	for _, pair := range [3]struct{ marker, val string }{
+		{headMarker, customizeHead},
+		{footerMarker, footerHTML},
+		{bodyMarker, customizeBody},
+	} {
+		if idx := strings.Index(manageHTML, pair.marker); idx >= 0 {
+			reps[n] = replacement{pos: idx, end: idx + len(pair.marker), val: pair.val}
+			n++
+		}
+	}
+	if n == 0 {
+		return manageHTML
+	}
+	// Insertion sort on up to 3 items to support arbitrary marker ordering without allocating.
+	for i := 1; i < n; i++ {
+		cur := reps[i]
+		j := i - 1
+		for j >= 0 && reps[j].pos > cur.pos {
+			reps[j+1] = reps[j]
+			j--
+		}
+		reps[j+1] = cur
+	}
+	total := len(manageHTML)
+	for i := 0; i < n; i++ {
+		total += len(reps[i].val) - (reps[i].end - reps[i].pos)
+	}
+	var b strings.Builder
+	b.Grow(total)
+	cursor := 0
+	for i := 0; i < n; i++ {
+		b.WriteString(manageHTML[cursor:reps[i].pos])
+		b.WriteString(reps[i].val)
+		cursor = reps[i].end
+	}
+	b.WriteString(manageHTML[cursor:])
+	return b.String()
 }
 
 func cacheHTML(name, content string) error {
@@ -344,12 +438,21 @@ func Static(r *route.RouterGroup, noRoute func(handlers ...app.HandlerFunc)) {
 		}
 		c.Header("Content-Type", "text/html")
 		c.Status(200)
-		indexUpdateMu.RLock()
-		defer indexUpdateMu.RUnlock()
-		if strings.HasPrefix(string(c.URI().Path()), "/@manage") {
-			c.SetBodyString(conf.ManageHtml)
-		} else {
-			c.SetBodyString(conf.IndexHtml)
+		isManage := strings.HasPrefix(string(c.URI().Path()), "/@manage")
+		if state := renderedState.Load(); state != nil {
+			if isManage {
+				c.SetBodyString(state.manage)
+			} else {
+				c.SetBodyString(state.index)
+			}
+			return
 		}
+		indexUpdateMu.RLock()
+		html := conf.IndexHtml
+		if isManage {
+			html = conf.ManageHtml
+		}
+		indexUpdateMu.RUnlock()
+		c.SetBodyString(html)
 	})
 }
