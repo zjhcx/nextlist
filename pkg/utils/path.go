@@ -16,8 +16,46 @@ import (
 // 2. "../..." or "./..." => "/..."
 // 3. "../.x." or "./.x." => "/.x."
 // 4. "x//\\y" = > "/z/x"
+func isCleanSlashPath(p string) bool {
+	n := len(p)
+	if n == 0 || p[0] != '/' {
+		return false
+	}
+	if n == 1 {
+		return true
+	}
+	if p[n-1] == '/' {
+		return false
+	}
+	for i := 0; i < n; i++ {
+		switch p[i] {
+		case '\\':
+			return false
+		case '/':
+			next := p[i+1]
+			if next == '/' {
+				return false
+			}
+			if next == '.' {
+				if i+2 == n || p[i+2] == '/' {
+					return false
+				}
+				if p[i+2] == '.' && (i+3 == n || p[i+3] == '/') {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 func FixAndCleanPath(path string) string {
-	path = strings.ReplaceAll(path, "\\", "/")
+	if isCleanSlashPath(path) {
+		return path
+	}
+	if strings.IndexByte(path, '\\') >= 0 {
+		path = strings.ReplaceAll(path, "\\", "/")
+	}
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
@@ -40,7 +78,10 @@ func PathEqual(path1, path2 string) bool {
 
 func IsSubPath(path string, subPath string) bool {
 	path, subPath = FixAndCleanPath(path), FixAndCleanPath(subPath)
-	return path == subPath || strings.HasPrefix(subPath, PathAddSeparatorSuffix(path))
+	if path == "/" || path == subPath {
+		return true
+	}
+	return len(subPath) > len(path) && subPath[len(path)] == '/' && strings.HasPrefix(subPath, path)
 }
 
 func Ext(path string) string {
@@ -57,10 +98,28 @@ func SourceExt(path string) string {
 
 var encodePathReplacer = strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23")
 
+func isUnreservedPathChars(p string) bool {
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		if ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') ||
+			c == '/' || c == '-' || c == '_' || c == '.' || c == '~' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func EncodePath(path string, all ...bool) string {
 	if len(all) == 0 || !all[0] {
+		if strings.IndexByte(path, '%') < 0 && strings.IndexByte(path, '?') < 0 && strings.IndexByte(path, '#') < 0 {
+			return path
+		}
 		// "/" is never replaced, so the whole path can be escaped at once
 		return encodePathReplacer.Replace(path)
+	}
+	if isUnreservedPathChars(path) {
+		return path
 	}
 	seg := strings.Split(path, "/")
 	for i := range seg {

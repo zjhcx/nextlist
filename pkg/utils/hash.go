@@ -11,6 +11,7 @@ import (
 	"hash"
 	"io"
 	"iter"
+	"strings"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	log "github.com/sirupsen/logrus"
@@ -202,13 +203,80 @@ func NewHashInfo(ht *HashType, str string) HashInfo {
 	return HashInfo{h: m}
 }
 
+func isSafeJSONASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c > 0x7E || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			return false
+		}
+	}
+	return true
+}
+
 func (hi HashInfo) String() string {
 	// Keep the two empty representations distinct in the legacy hashinfo field.
 	if hi.h == nil {
 		return "null"
 	}
-	if len(hi.h) == 0 {
+	n := len(hi.h)
+	if n == 0 {
 		return "{}"
+	}
+	if n == 1 {
+		for k, v := range hi.h {
+			if k != nil && isSafeJSONASCII(k.Name) && isSafeJSONASCII(v) {
+				var b strings.Builder
+				b.Grow(len(k.Name) + len(v) + 6)
+				b.WriteString(`{"`)
+				b.WriteString(k.Name)
+				b.WriteString(`":"`)
+				b.WriteString(v)
+				b.WriteString(`"}`)
+				return b.String()
+			}
+		}
+	} else if n <= 8 {
+		type kv struct{ k, v string }
+		var pairs [8]kv
+		idx := 0
+		totalLen := 2 + (n - 1) // '{', '}', and commas
+		fast := true
+		for k, v := range hi.h {
+			if k == nil || !isSafeJSONASCII(k.Name) || !isSafeJSONASCII(v) {
+				fast = false
+				break
+			}
+			pairs[idx] = kv{k: k.Name, v: v}
+			totalLen += len(k.Name) + len(v) + 5 // `"k":"v"`
+			idx++
+		}
+		if fast {
+			// Insertion sort to match encoding/json's lexicographical key ordering.
+			for i := 1; i < n; i++ {
+				cur := pairs[i]
+				j := i - 1
+				for j >= 0 && pairs[j].k > cur.k {
+					pairs[j+1] = pairs[j]
+					j--
+				}
+				pairs[j+1] = cur
+			}
+			var b strings.Builder
+			b.Grow(totalLen)
+			b.WriteByte('{')
+			for i := 0; i < n; i++ {
+				if i > 0 {
+					b.WriteByte(',')
+				}
+				b.WriteByte('"')
+				b.WriteString(pairs[i].k)
+				b.WriteString(`":"`)
+				b.WriteString(pairs[i].v)
+				b.WriteByte('"')
+			}
+			b.WriteByte('}')
+			return b.String()
+		}
 	}
 	result, err := json.Marshal(hi.h)
 	if err != nil {

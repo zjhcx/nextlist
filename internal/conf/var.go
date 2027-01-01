@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"regexp"
 	"sync"
+	"sync/atomic"
 )
 
 var (
@@ -25,6 +26,55 @@ var (
 var SlicesMap = make(map[string][]string)
 var FilenameCharMap = make(map[string]string)
 var PrivacyReg []*regexp.Regexp
+
+// TypeMaps holds immutable O(1) extension lookup tables derived from SlicesMap.
+type TypeMaps struct {
+	FileType       map[string]int
+	ProxyExt       map[string]struct{}
+	ProxyOrTextExt map[string]struct{}
+}
+
+var ActiveTypeMaps atomic.Pointer[TypeMaps]
+
+// RebuildTypeMaps publishes a fresh immutable TypeMaps snapshot from SlicesMap.
+func RebuildTypeMaps() {
+	audio := SlicesMap[AudioTypes]
+	video := SlicesMap[VideoTypes]
+	image := SlicesMap[ImageTypes]
+	text := SlicesMap[TextTypes]
+	proxy := SlicesMap[ProxyTypes]
+
+	fileType := make(map[string]int, len(audio)+len(video)+len(image)+len(text))
+	// Insert in reverse precedence order so Audio > Video > Image > Text matches GetFileType.
+	for _, ext := range text {
+		fileType[ext] = TEXT
+	}
+	for _, ext := range image {
+		fileType[ext] = IMAGE
+	}
+	for _, ext := range video {
+		fileType[ext] = VIDEO
+	}
+	for _, ext := range audio {
+		fileType[ext] = AUDIO
+	}
+
+	proxyExt := make(map[string]struct{}, len(proxy))
+	proxyOrText := make(map[string]struct{}, len(proxy)+len(text))
+	for _, ext := range proxy {
+		proxyExt[ext] = struct{}{}
+		proxyOrText[ext] = struct{}{}
+	}
+	for _, ext := range text {
+		proxyOrText[ext] = struct{}{}
+	}
+
+	ActiveTypeMaps.Store(&TypeMaps{
+		FileType:       fileType,
+		ProxyExt:       proxyExt,
+		ProxyOrTextExt: proxyOrText,
+	})
+}
 
 var (
 	// 在HybridCache中使用[]byte缓存数据流的限制，内存为Go自动管理，直到GC

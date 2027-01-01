@@ -7,6 +7,7 @@ package webdav // import "golang.org/x/net/webdav"
 
 import (
 	"context"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
@@ -915,25 +916,32 @@ func (h *Handler) handlePropfind(w http.ResponseWriter, r *http.Request) (status
 
 	mw := multistatusWriter{w: w}
 
+	liveOnly := pf.Propname == nil && pf.Allprop == nil && allLiveProps(pf.Prop)
+	var deadPropsByPath map[string]map[xml.Name]Property
+	if !liveOnly {
+		deadPropsByPath, err = preloadDeadProps(ctx, reqPath, fi.IsDir() && depth != 0)
+		if err != nil {
+			return http.StatusInternalServerError, err
+		}
+	}
+
 	walkFn := func(currentPath string, info model.Obj, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		var pstats []Propstat
+		deadProps := deadPropsByPath[currentPath]
 		if pf.Propname != nil {
-			pnames, err := propnames(ctx, currentPath, info)
-			if err != nil {
-				return err
+			pnames := propnamesWithDeadProps(info, deadProps)
+			pstat := Propstat{Status: http.StatusOK, Props: make([]Property, len(pnames))}
+			for i, xmlname := range pnames {
+				pstat.Props[i] = Property{XMLName: xmlname}
 			}
-			pstat := Propstat{Status: http.StatusOK}
-			for _, xmlname := range pnames {
-				pstat.Props = append(pstat.Props, Property{XMLName: xmlname})
-			}
-			pstats = append(pstats, pstat)
+			pstats = []Propstat{pstat}
 		} else if pf.Allprop != nil {
-			pstats, walkErr = allprop(ctx, h.LockSystem, currentPath, info, pf.Prop)
+			pstats, walkErr = allpropWithDeadProps(ctx, h.LockSystem, info, pf.Prop, deadProps)
 		} else {
-			pstats, walkErr = props(ctx, h.LockSystem, currentPath, info, pf.Prop)
+			pstats, walkErr = propsWithDeadProps(ctx, h.LockSystem, info, pf.Prop, deadProps)
 		}
 		if walkErr != nil {
 			return walkErr
@@ -1003,9 +1011,36 @@ func (h *Handler) handleProppatch(w http.ResponseWriter, r *http.Request) (statu
 	return 0, nil
 }
 
+func escapeHrefPath(href string) string {
+	for i := 0; i < len(href); i++ {
+		c := href[i]
+		if ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') ||
+			c == '/' || c == '-' || c == '_' || c == '.' || c == '~' {
+			continue
+		}
+		return (&url.URL{Path: href}).EscapedPath()
+	}
+	return href
+}
+
+func httpStatusLine(status int) string {
+	switch status {
+	case http.StatusOK:
+		return "HTTP/1.1 200 OK"
+	case http.StatusNotFound:
+		return "HTTP/1.1 404 Not Found"
+	case http.StatusForbidden:
+		return "HTTP/1.1 403 Forbidden"
+	case StatusFailedDependency:
+		return "HTTP/1.1 424 Failed Dependency"
+	default:
+		return fmt.Sprintf("HTTP/1.1 %d %s", status, StatusText(status))
+	}
+}
+
 func makePropstatResponse(href string, pstats []Propstat) *response {
 	resp := response{
-		Href:     []string{(&url.URL{Path: href}).EscapedPath()},
+		Href:     []string{escapeHrefPath(href)},
 		Propstat: make([]propstat, 0, len(pstats)),
 	}
 	for _, p := range pstats {
@@ -1014,7 +1049,7 @@ func makePropstatResponse(href string, pstats []Propstat) *response {
 			xmlErr = &xmlError{InnerXML: []byte(p.XMLError)}
 		}
 		resp.Propstat = append(resp.Propstat, propstat{
-			Status:              fmt.Sprintf("HTTP/1.1 %d %s", p.Status, StatusText(p.Status)),
+			Status:              httpStatusLine(p.Status),
 			Prop:                p.Props,
 			ResponseDescription: p.ResponseDescription,
 			Error:               xmlErr,

@@ -95,7 +95,9 @@ func FsList(ctx context.Context, c *app.RequestContext, req *ListReq, user *mode
 		common.ErrorStrResp(c, "password is incorrect or you have no permission", 403)
 		return
 	}
-	canWriteContentAtPath := common.CanWrite(user, meta, reqPath) && (user.CanWriteContent() || common.CanWriteContentBypassUserPerms(meta, reqPath))
+	canWrite := common.CanWrite(user, meta, reqPath)
+	canWriteBypass := common.CanWriteContentBypassUserPerms(meta, reqPath)
+	canWriteContentAtPath := canWrite && (user.CanWriteContent() || canWriteBypass)
 	if req.Refresh && !canWriteContentAtPath {
 		common.ErrorStrResp(c, "Refresh without permission", 403)
 		return
@@ -111,19 +113,23 @@ func FsList(ctx context.Context, c *app.RequestContext, req *ListReq, user *mode
 	total, objs := pagination(objs, &req.PageReq)
 	provider := "unknown"
 	var directUploadTools []string
+	storageSignEnabled := false
 	if storage, err := fs.GetStorage(reqPath, &fs.GetStoragesArgs{}); err == nil {
-		provider = storage.GetStorage().Driver
+		st := storage.GetStorage()
+		provider = st.Driver
+		storageSignEnabled = st.EnableSign
 		if canWriteContentAtPath {
 			directUploadTools = op.GetDirectUploadTools(storage)
 		}
 	}
+	encrypt := storageSignEnabled || isMetaPasswordProtected(meta, reqPath)
 	common.SuccessResp(c, FsListResp{
-		Content:            toObjsResp(objs, reqPath, isEncrypt(meta, reqPath)),
+		Content:            toObjsResp(objs, reqPath, encrypt),
 		Total:              int64(total),
 		Readme:             getReadme(meta, reqPath),
 		Header:             getHeader(meta, reqPath),
-		Write:              common.CanWrite(user, meta, reqPath),
-		WriteContentBypass: common.CanWriteContentBypassUserPerms(meta, reqPath),
+		Write:              canWrite,
+		WriteContentBypass: canWriteBypass,
 		Provider:           provider,
 		DirectUploadTools:  directUploadTools,
 	})
@@ -201,17 +207,18 @@ func getHeader(meta *model.Meta, path string) string {
 	return ""
 }
 
+func isMetaPasswordProtected(meta *model.Meta, path string) bool {
+	if meta == nil || meta.Password == "" {
+		return false
+	}
+	return common.MetaCoversPath(meta.Path, path, meta.PSub)
+}
+
 func isEncrypt(meta *model.Meta, path string) bool {
 	if common.IsStorageSignEnabled(path) {
 		return true
 	}
-	if meta == nil || meta.Password == "" {
-		return false
-	}
-	if !common.MetaCoversPath(meta.Path, path, meta.PSub) {
-		return false
-	}
-	return true
+	return isMetaPasswordProtected(meta, path)
 }
 
 func pagination(objs []model.Obj, req *model.PageReq) (int, []model.Obj) {
@@ -255,9 +262,14 @@ func toObjsResp(objs []model.Obj, parent string, encrypt bool) []ObjResp {
 	if len(objs) == 0 {
 		return nil
 	}
+	signer := common.NewBatchSigner(parent, encrypt)
 	resp := make([]ObjResp, len(objs))
 	for i, obj := range objs {
-		resp[i] = fsObjResp(obj, parent, encrypt)
+		r := baseObjResp(obj)
+		r.Thumb, _ = model.GetThumb(obj)
+		r.MountDetails, _ = model.GetStorageDetails(obj)
+		r.Sign = signer.Sign(obj)
+		resp[i] = r
 	}
 	return resp
 }

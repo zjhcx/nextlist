@@ -5,11 +5,13 @@ import (
 	"errors"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
+	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	log "github.com/sirupsen/logrus"
 )
@@ -62,6 +64,17 @@ func filterReadableObjs(objs []model.Obj, user *model.User, reqPath string, pare
 	result := objs[:0]
 	// Files share their parent's read list. Directories may override it.
 	restrictedFiles := common.ReadRestricted(user, parentMeta)
+	cleanReqPath := utils.FixAndCleanPath(reqPath)
+	allFilesRestricted := false
+	singleRestrictedFile := ""
+	if restrictedFiles {
+		cleanMetaPath := utils.FixAndCleanPath(parentMeta.Path)
+		if parentMeta.ReadUsersSub && common.MetaCoversPath(cleanMetaPath, cleanReqPath, true) {
+			allFilesRestricted = true
+		} else if cleanMetaPath != "/" && strings.EqualFold(path.Dir(cleanMetaPath), cleanReqPath) {
+			singleRestrictedFile = path.Base(cleanMetaPath)
+		}
+	}
 	var paths [256]string
 	var isDir [len(paths)]bool
 	for chunk := range slices.Chunk(objs, len(paths)) {
@@ -69,7 +82,7 @@ func filterReadableObjs(objs []model.Obj, user *model.User, reqPath string, pare
 		for i, obj := range chunk {
 			isDir[i] = obj.IsDir()
 			if isDir[i] {
-				dirs = append(dirs, path.Join(reqPath, obj.GetName()))
+				dirs = append(dirs, path.Join(cleanReqPath, obj.GetName()))
 			}
 		}
 		if len(dirs) == 0 && !restrictedFiles {
@@ -88,8 +101,15 @@ func filterReadableObjs(objs []model.Obj, user *model.User, reqPath string, pare
 				if !common.CanRead(user, meta, objPath) {
 					continue
 				}
-			} else if restrictedFiles && common.MetaCoversPath(parentMeta.Path, path.Join(reqPath, obj.GetName()), parentMeta.ReadUsersSub) {
-				continue
+			} else if restrictedFiles {
+				name := obj.GetName()
+				if name == "" || name == "." || name == ".." || strings.IndexByte(name, '/') >= 0 || strings.IndexByte(name, '\\') >= 0 {
+					if common.MetaCoversPath(parentMeta.Path, path.Join(cleanReqPath, name), parentMeta.ReadUsersSub) {
+						continue
+					}
+				} else if allFilesRestricted || (singleRestrictedFile != "" && strings.EqualFold(singleRestrictedFile, name)) {
+					continue
+				}
 			}
 			result = append(result, obj)
 		}

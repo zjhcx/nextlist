@@ -3,7 +3,6 @@ package op
 import (
 	"errors"
 	"fmt"
-	stdpath "path"
 	"slices"
 	"strings"
 	"sync"
@@ -28,27 +27,36 @@ var metaBatchG singleflight.Group[struct{}]
 func GetNearestMeta(path string) (*model.Meta, error) {
 	path = utils.FixAndCleanPath(path)
 	var snapshot map[string]*model.Meta
+	snapshotLoaded := false
 	for {
 		meta, err := getMetaByPath(path)
 		if err != errs.MetaNotFound {
 			return meta, err
 		}
-		if snapshot == nil {
+		if !snapshotLoaded {
 			snapshot, err = getMetaSnapshot()
 			if err != nil {
 				return nil, err
 			}
+			snapshotLoaded = true
 		}
-		if matched, ok := snapshot[foldMetaPath(path)]; ok {
-			if matched == nil {
-				return nil, fmt.Errorf("multiple metas match %q case-insensitively", path)
+		if len(snapshot) > 0 {
+			if matched, ok := snapshot[foldMetaPath(path)]; ok {
+				if matched == nil {
+					return nil, fmt.Errorf("multiple metas match %q case-insensitively", path)
+				}
+				return matched, nil
 			}
-			return matched, nil
 		}
 		if path == "/" {
 			return nil, errs.MetaNotFound
 		}
-		path = stdpath.Dir(path)
+		idx := strings.LastIndexByte(path, '/')
+		if idx <= 0 {
+			path = "/"
+		} else {
+			path = path[:idx]
+		}
 	}
 }
 
@@ -56,6 +64,17 @@ func GetNearestMeta(path string) (*model.Meta, error) {
 // and the two lowercase sigmas. SimpleFold wraps to the smallest rune in its
 // cycle. Prefer lowercase ASCII so common paths need no allocation.
 func foldMetaPath(path string) string {
+	needsFold := false
+	for i := 0; i < len(path); i++ {
+		c := path[i]
+		if c >= 0x80 || ('A' <= c && c <= 'Z') {
+			needsFold = true
+			break
+		}
+	}
+	if !needsFold {
+		return path
+	}
 	return strings.Map(func(r rune) rune {
 		if r > unicode.MaxASCII {
 			next := unicode.SimpleFold(r)

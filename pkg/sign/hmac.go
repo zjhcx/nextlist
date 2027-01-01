@@ -1,33 +1,85 @@
 package sign
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
-	"io"
+	"hash"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unsafe"
 )
+
+type pooledHMAC struct {
+	h      hash.Hash
+	tsBuf  [21]byte
+	sumBuf [sha256.Size]byte
+}
 
 type HMACSign struct {
 	SecretKey []byte
+	pool      *sync.Pool
+}
+
+func (s HMACSign) acquireHMAC() *pooledHMAC {
+	if s.pool != nil {
+		return s.pool.Get().(*pooledHMAC)
+	}
+	return &pooledHMAC{h: hmac.New(sha256.New, s.SecretKey)}
+}
+
+func (s HMACSign) releaseHMAC(p *pooledHMAC) {
+	if s.pool != nil {
+		p.h.Reset()
+		s.pool.Put(p)
+	}
+}
+
+func writeStringNoCopy(h hash.Hash, str string) {
+	if len(str) > 0 {
+		_, _ = h.Write(unsafe.Slice(unsafe.StringData(str), len(str)))
+	}
+}
+
+const hmacSHA256Base64Len = 44 // ((32 + 2) / 3) * 4
+
+func (s HMACSign) signInto(out *[hmacSHA256Base64Len + 21]byte, prefix, data string, expire int64) int {
+	p := s.acquireHMAC()
+	p.tsBuf[0] = ':'
+	ts := strconv.AppendInt(p.tsBuf[:1], expire, 10)
+
+	writeStringNoCopy(p.h, prefix)
+	writeStringNoCopy(p.h, data)
+	_, _ = p.h.Write(ts)
+
+	sum := p.h.Sum(p.sumBuf[:0])
+	base64.URLEncoding.Encode(out[:hmacSHA256Base64Len], sum)
+	n := hmacSHA256Base64Len + copy(out[hmacSHA256Base64Len:], ts)
+	s.releaseHMAC(p)
+	return n
 }
 
 func (s HMACSign) Sign(data string, expire int64) string {
-	h := hmac.New(sha256.New, s.SecretKey)
-	expireTimeStamp := strconv.FormatInt(expire, 10)
-	_, err := io.WriteString(h, data+":"+expireTimeStamp)
-	if err != nil {
-		return ""
-	}
+	var out [hmacSHA256Base64Len + 21]byte
+	n := s.signInto(&out, "", data, expire)
+	return string(out[:n])
+}
 
-	return base64.URLEncoding.EncodeToString(h.Sum(nil)) + ":" + expireTimeStamp
+// SignPath signs prefix+name without allocating the concatenated path string.
+func (s HMACSign) SignPath(prefix, name string, expire int64) string {
+	var out [hmacSHA256Base64Len + 21]byte
+	n := s.signInto(&out, prefix, name, expire)
+	return string(out[:n])
 }
 
 func (s HMACSign) Verify(data, sign string) error {
 	// check whether contains exp time
-	exp := sign[strings.LastIndex(sign, ":")+1:]
+	colonIdx := strings.LastIndexByte(sign, ':')
+	exp := sign[colonIdx+1:]
 	if exp == "" {
 		return ErrExpireMissing
 	}
@@ -40,13 +92,23 @@ func (s HMACSign) Verify(data, sign string) error {
 	if expires < time.Now().Unix() && expires != 0 {
 		return ErrSignExpired
 	}
-	// verify sign
-	if s.Sign(data, expires) != sign {
+	// verify sign in constant time with zero heap allocations
+	var out [hmacSHA256Base64Len + 21]byte
+	n := s.signInto(&out, "", data, expires)
+	if len(sign) != n || subtle.ConstantTimeCompare(out[:n], unsafe.Slice(unsafe.StringData(sign), len(sign))) != 1 {
 		return ErrSignInvalid
 	}
 	return nil
 }
 
 func NewHMACSign(secret []byte) Sign {
-	return HMACSign{SecretKey: secret}
+	key := bytes.Clone(secret)
+	return HMACSign{
+		SecretKey: key,
+		pool: &sync.Pool{
+			New: func() any {
+				return &pooledHMAC{h: hmac.New(sha256.New, key)}
+			},
+		},
+	}
 }

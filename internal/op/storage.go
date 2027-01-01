@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
@@ -22,10 +23,190 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+type mountGroup struct {
+	actualMount string
+	drivers     []driver.Driver
+	rr          *atomic.Uint64
+}
+
+type virtualChildTemplate struct {
+	name     string
+	modified time.Time
+	mask     model.ObjMask
+	root     driver.Driver
+}
+
+type virtualDirIndex struct {
+	items  []virtualChildTemplate
+	byName map[string]int
+}
+
+type storageRoutingSnapshot struct {
+	mounts          map[string]*mountGroup
+	virtualByPrefix map[string]*virtualDirIndex
+}
+
+type storageRegistry struct {
+	m           generic_sync.MapOf[string, driver.Driver]
+	routingMu   sync.Mutex
+	routingSnap atomic.Pointer[storageRoutingSnapshot]
+}
+
+func (r *storageRegistry) Load(key string) (driver.Driver, bool) {
+	return r.m.Load(key)
+}
+
+func (r *storageRegistry) Has(key string) bool {
+	return r.m.Has(key)
+}
+
+func (r *storageRegistry) Values() []driver.Driver {
+	return r.m.Values()
+}
+
+func (r *storageRegistry) Range(f func(key string, value driver.Driver) bool) {
+	r.m.Range(f)
+}
+
+func (r *storageRegistry) Store(key string, value driver.Driver) {
+	r.routingMu.Lock()
+	r.m.Store(key, value)
+	r.routingSnap.Store(nil)
+	r.routingMu.Unlock()
+}
+
+func (r *storageRegistry) Delete(key string) {
+	r.routingMu.Lock()
+	r.m.Delete(key)
+	r.routingSnap.Store(nil)
+	r.routingMu.Unlock()
+}
+
+func (r *storageRegistry) getRoutingSnapshot() *storageRoutingSnapshot {
+	if snap := r.routingSnap.Load(); snap != nil {
+		return snap
+	}
+	r.routingMu.Lock()
+	defer r.routingMu.Unlock()
+	if snap := r.routingSnap.Load(); snap != nil {
+		return snap
+	}
+	snap := r.buildRoutingSnapshotLocked()
+	r.routingSnap.Store(snap)
+	return snap
+}
+
+func (r *storageRegistry) buildRoutingSnapshotLocked() *storageRoutingSnapshot {
+	type rawEntry struct {
+		cleanMount string
+		mountKey   string
+		order      int
+		modified   time.Time
+		driver     driver.Driver
+	}
+
+	var entries []rawEntry
+	r.m.Range(func(mountPath string, d driver.Driver) bool {
+		cleanMount := utils.FixAndCleanPath(utils.GetActualMountPath(mountPath))
+		var order int
+		var modified time.Time
+		mountKey := mountPath
+		if s := d.GetStorage(); s != nil {
+			order = s.Order
+			modified = s.Modified
+			if s.MountPath != "" {
+				mountKey = s.MountPath
+			}
+		}
+		entries = append(entries, rawEntry{
+			cleanMount: cleanMount,
+			mountKey:   mountKey,
+			order:      order,
+			modified:   modified,
+			driver:     d,
+		})
+		return true
+	})
+
+	mounts := make(map[string]*mountGroup, len(entries))
+	for _, e := range entries {
+		mg := mounts[e.cleanMount]
+		if mg == nil {
+			counter, _ := balanceCounters.LoadOrStore(e.cleanMount, &atomic.Uint64{})
+			mg = &mountGroup{
+				actualMount: e.cleanMount,
+				rr:          counter,
+			}
+			mounts[e.cleanMount] = mg
+		}
+		mg.drivers = append(mg.drivers, e.driver)
+	}
+	for _, mg := range mounts {
+		if len(mg.drivers) > 1 {
+			sort.Slice(mg.drivers, func(i, j int) bool {
+				return mg.drivers[i].GetStorage().MountPath < mg.drivers[j].GetStorage().MountPath
+			})
+		}
+	}
+
+	slices.SortFunc(entries, func(a, b rawEntry) int {
+		if a.order != b.order {
+			return cmp.Compare(a.order, b.order)
+		}
+		return strings.Compare(a.mountKey, b.mountKey)
+	})
+
+	virtualByPrefix := make(map[string]*virtualDirIndex, len(entries))
+	for _, e := range entries {
+		if e.cleanMount == "/" {
+			continue
+		}
+		for pos := 0; pos < len(e.cleanMount); {
+			ancestorPrefix := e.cleanMount[:pos+1]
+			rest := e.cleanMount[pos+1:]
+			if rest == "" {
+				break
+			}
+			name, _, nested := strings.Cut(rest, "/")
+			dirIdx := virtualByPrefix[ancestorPrefix]
+			if dirIdx == nil {
+				dirIdx = &virtualDirIndex{
+					byName: make(map[string]int),
+				}
+				virtualByPrefix[ancestorPrefix] = dirIdx
+			}
+			i, found := dirIdx.byName[name]
+			if !found {
+				i = len(dirIdx.items)
+				dirIdx.byName[name] = i
+				dirIdx.items = append(dirIdx.items, virtualChildTemplate{
+					name:     name,
+					modified: e.modified,
+					mask:     model.ReadOnly | model.Virtual,
+				})
+			}
+			if !nested {
+				dirIdx.items[i].mask = model.Locked | model.Virtual
+				if dirIdx.items[i].root == nil {
+					dirIdx.items[i].root = e.driver
+				}
+				break
+			}
+			pos += 1 + len(name)
+		}
+	}
+
+	return &storageRoutingSnapshot{
+		mounts:          mounts,
+		virtualByPrefix: virtualByPrefix,
+	}
+}
+
 // Although the driver type is stored,
 // there is a storage in each driver,
 // so it should actually be a storage, just wrapped by the driver
-var storagesMap generic_sync.MapOf[string, driver.Driver]
+var storagesMap storageRegistry
+var balanceCounters generic_sync.MapOf[string, *atomic.Uint64]
 
 func GetAllStorages() []driver.Driver {
 	return storagesMap.Values()
@@ -347,33 +528,37 @@ func saveDriverStorage(driver driver.Driver) error {
 	return nil
 }
 
+func lookupMountGroup(cleanPath string) *mountGroup {
+	snap := storagesMap.getRoutingSnapshot()
+	if len(snap.mounts) == 0 {
+		return nil
+	}
+	p := cleanPath
+	for {
+		if mg, ok := snap.mounts[p]; ok {
+			return mg
+		}
+		if p == "/" {
+			return nil
+		}
+		idx := strings.LastIndexByte(p, '/')
+		if idx <= 0 {
+			p = "/"
+		} else {
+			p = p[:idx]
+		}
+	}
+}
+
 // getStoragesByPath get storage by longest match path, contains balance storage.
 // for example, there is /a/b,/a/c,/a/d/e,/a/d/e.balance
 // getStoragesByPath(/a/d/e/f) => /a/d/e,/a/d/e.balance
 func getStoragesByPath(path string) []driver.Driver {
-	storages := make([]driver.Driver, 0)
-	curSlashCount := 0
-	storagesMap.Range(func(mountPath string, value driver.Driver) bool {
-		mountPath = utils.GetActualMountPath(mountPath)
-		// is this path
-		if utils.IsSubPath(mountPath, path) {
-			slashCount := strings.Count(utils.PathAddSeparatorSuffix(mountPath), "/")
-			// not the longest match
-			if slashCount > curSlashCount {
-				storages = storages[:0]
-				curSlashCount = slashCount
-			}
-			if slashCount == curSlashCount {
-				storages = append(storages, value)
-			}
-		}
-		return true
-	})
-	// make sure the order is the same for same input
-	sort.Slice(storages, func(i, j int) bool {
-		return storages[i].GetStorage().MountPath < storages[j].GetStorage().MountPath
-	})
-	return storages
+	mg := lookupMountGroup(utils.FixAndCleanPath(path))
+	if mg == nil {
+		return nil
+	}
+	return mg.drivers
 }
 
 // GetStorageVirtualFilesByPath Obtain the virtual file generated by the storage according to the path
@@ -404,74 +589,54 @@ func GetStorageVirtualFilesWithDetailsByPath(ctx context.Context, prefix string,
 	}, filterByName)
 }
 
-func getStorageVirtualFilesByPath(prefix string, rootCallback func(driver.Driver, model.Obj) model.Obj, filterByName string) []model.Obj {
-	prefix = utils.PathAddSeparatorSuffix(prefix)
-	// Most lookups target one child or a directory with no nested mounts.
-	matches := make([]driver.Driver, 0, 1)
-	storagesMap.Range(func(mountPath string, d driver.Driver) bool {
-		rest, ok := strings.CutPrefix(utils.GetActualMountPath(mountPath), prefix)
-		if !ok || rest == "" {
-			return true
-		}
-		if filterByName != "" {
-			if name, _, _ := strings.Cut(rest, "/"); name != filterByName {
-				return true
-			}
-		}
-		matches = append(matches, d)
-		return true
-	})
-	if len(matches) == 0 {
-		return []model.Obj{}
-	}
-	slices.SortFunc(matches, func(a, b driver.Driver) int {
-		sa, sb := a.GetStorage(), b.GetStorage()
-		if sa.Order != sb.Order {
-			return cmp.Compare(sa.Order, sb.Order)
-		}
-		return strings.Compare(sa.MountPath, sb.MountPath)
-	})
+var emptyVirtualObjs = []model.Obj{}
 
-	files := make([]model.Obj, 0, len(matches))
-	seen := make(map[string]int, len(matches))
-	var roots []driver.Driver
-	if rootCallback != nil {
-		roots = make([]driver.Driver, len(matches))
+func getStorageVirtualFilesByPath(prefix string, rootCallback func(driver.Driver, model.Obj) model.Obj, filterByName string) []model.Obj {
+	key := utils.PathAddSeparatorSuffix(utils.FixAndCleanPath(prefix))
+	snap := storagesMap.getRoutingSnapshot()
+	dirIdx := snap.virtualByPrefix[key]
+	if dirIdx == nil || len(dirIdx.items) == 0 {
+		return emptyVirtualObjs
 	}
-	for _, d := range matches {
-		s := d.GetStorage()
-		rest := strings.TrimPrefix(utils.GetActualMountPath(s.MountPath), prefix)
-		name, _, nested := strings.Cut(rest, "/")
-		i, found := seen[name]
-		if !found {
-			i = len(files)
-			seen[name] = i
-			files = append(files, &model.Object{
-				Name: name, Modified: s.Modified, IsFolder: true, Mask: model.ReadOnly | model.Virtual,
-			})
+
+	if filterByName != "" {
+		idx, ok := dirIdx.byName[filterByName]
+		if !ok {
+			return emptyVirtualObjs
 		}
-		// A nested mount can determine the order and timestamp before the
-		// first direct mount supplies the mask and capacity for this name.
-		if !nested {
-			files[i].(*model.Object).Mask = model.Locked | model.Virtual
-			if rootCallback != nil && roots[i] == nil {
-				roots[i] = d
-			}
+		item := dirIdx.items[idx]
+		obj := model.Obj(&model.Object{
+			Name: item.name, Modified: item.modified, IsFolder: true, Mask: item.mask,
+		})
+		if rootCallback != nil && item.root != nil {
+			obj = rootCallback(item.root, obj)
 		}
+		return []model.Obj{obj}
+	}
+
+	n := len(dirIdx.items)
+	backing := make([]model.Object, n)
+	files := make([]model.Obj, n)
+	for i, item := range dirIdx.items {
+		backing[i] = model.Object{
+			Name: item.name, Modified: item.modified, IsFolder: true, Mask: item.mask,
+		}
+		files[i] = &backing[i]
 	}
 	if rootCallback == nil {
 		return files
 	}
-	if len(files) == 1 {
-		if roots[0] != nil {
-			files[0] = rootCallback(roots[0], files[0])
+	if n == 1 {
+		if dirIdx.items[0].root != nil {
+			files[0] = rootCallback(dirIdx.items[0].root, files[0])
 		}
 		return files
 	}
 	// Finalize the slice before dispatching one writer per direct mount.
 	var wg sync.WaitGroup
-	for i, d := range roots[:len(files)] {
-		if d != nil {
+	for i, item := range dirIdx.items {
+		if item.root != nil {
+			d := item.root
 			slot := &files[i]
 			wg.Go(func() { *slot = rootCallback(d, *slot) })
 		}
@@ -480,23 +645,19 @@ func getStorageVirtualFilesByPath(prefix string, rootCallback func(driver.Driver
 	return files
 }
 
-var balanceMap generic_sync.MapOf[string, int]
-
 // GetBalancedStorage get storage by path
 func GetBalancedStorage(path string) driver.Driver {
-	path = utils.FixAndCleanPath(path)
-	storages := getStoragesByPath(path)
-	storageNum := len(storages)
-	switch storageNum {
+	mg := lookupMountGroup(utils.FixAndCleanPath(path))
+	if mg == nil {
+		return nil
+	}
+	switch n := len(mg.drivers); n {
 	case 0:
 		return nil
 	case 1:
-		return storages[0]
+		return mg.drivers[0]
 	default:
-		virtualPath := utils.GetActualMountPath(storages[0].GetStorage().MountPath)
-		i, _ := balanceMap.LoadOrStore(virtualPath, 0)
-		i = (i + 1) % storageNum
-		balanceMap.Store(virtualPath, i)
-		return storages[i]
+		idx := int(mg.rr.Add(1) % uint64(n))
+		return mg.drivers[idx]
 	}
 }
