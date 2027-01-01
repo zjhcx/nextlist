@@ -4,6 +4,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/pkg/http_range"
@@ -250,12 +251,31 @@ next:
 	return dst
 }
 
+var (
+	objMergeHideMu    sync.RWMutex
+	objMergeHideCache = make(map[string][]*regexp2.Regexp)
+)
+
 func (om *ObjMerge) InitHideReg(hides string) {
-	rs := strings.Split(hides, "\n")
-	om.regs = make([]*regexp2.Regexp, 0, len(rs))
-	for _, r := range rs {
-		om.regs = append(om.regs, regexp2.MustCompile(r, regexp2.None))
+	objMergeHideMu.RLock()
+	cached, ok := objMergeHideCache[hides]
+	objMergeHideMu.RUnlock()
+	if ok {
+		om.regs = cached
+		return
 	}
+	rs := strings.Split(hides, "\n")
+	regs := make([]*regexp2.Regexp, 0, len(rs))
+	for _, r := range rs {
+		regs = append(regs, regexp2.MustCompile(r, regexp2.None))
+	}
+	objMergeHideMu.Lock()
+	if len(objMergeHideCache) >= 256 {
+		clear(objMergeHideCache)
+	}
+	objMergeHideCache[hides] = regs
+	objMergeHideMu.Unlock()
+	om.regs = regs
 }
 
 func (om *ObjMerge) Reset() {

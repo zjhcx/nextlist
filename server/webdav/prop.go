@@ -170,8 +170,22 @@ var liveProps = map[xml.Name]struct {
 	},
 }
 
+func allLiveProps(pnames []xml.Name) bool {
+	for _, pn := range pnames {
+		if _, ok := liveProps[pn]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // Props returns the status of the properties named pnames for resource name.
 func props(ctx context.Context, ls LockSystem, name string, fi model.Obj, pnames []xml.Name) ([]Propstat, error) {
+	// patch() forbids storing dead properties with live property names, so
+	// live-only PROPFIND requests need no database query.
+	if allLiveProps(pnames) {
+		return propsWithDeadProps(ctx, ls, fi, pnames, nil)
+	}
 	deadProps, err := getDeadProps(ctx, name)
 	if err != nil {
 		return nil, err
@@ -181,14 +195,15 @@ func props(ctx context.Context, ls LockSystem, name string, fi model.Obj, pnames
 
 func propsWithDeadProps(ctx context.Context, ls LockSystem, fi model.Obj, pnames []xml.Name, deadProps map[xml.Name]Property) ([]Propstat, error) {
 	isDir := fi.IsDir()
-	pstatOK := Propstat{Status: http.StatusOK}
-	pstatNotFound := Propstat{Status: http.StatusNotFound}
+	pstatOK := Propstat{Status: http.StatusOK, Props: make([]Property, 0, len(pnames))}
+	var pstatNotFound Propstat
+	pstatNotFound.Status = http.StatusNotFound
 	for _, pn := range pnames {
 		if dp, ok := deadProps[pn]; ok {
 			pstatOK.Props = append(pstatOK.Props, dp)
 			continue
 		}
-		if prop := liveProps[pn]; prop.findFn != nil && (prop.dir || !isDir) {
+		if prop, ok := liveProps[pn]; ok && prop.findFn != nil && (prop.dir || !isDir) {
 			innerXML, err := prop.findFn(ctx, ls, fi.GetName(), fi)
 			if err != nil {
 				return nil, err
@@ -230,6 +245,10 @@ func allprop(ctx context.Context, ls LockSystem, name string, fi model.Obj, incl
 	if err != nil {
 		return nil, err
 	}
+	return allpropWithDeadProps(ctx, ls, fi, include, deadProps)
+}
+
+func allpropWithDeadProps(ctx context.Context, ls LockSystem, fi model.Obj, include []xml.Name, deadProps map[xml.Name]Property) ([]Propstat, error) {
 	pnames := propnamesWithDeadProps(fi, deadProps)
 	if len(include) > 0 {
 		nameset := make(map[xml.Name]bool, len(pnames))
@@ -337,6 +356,46 @@ func getDeadProps(ctx context.Context, path string) (map[xml.Name]Property, erro
 		}
 	}
 	return props, nil
+}
+
+func preloadDeadProps(ctx context.Context, path string, includeSubtree bool) (map[string]map[xml.Name]Property, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	database := db.GetDb()
+	if database == nil {
+		return nil, errors.New("webdav property database is not initialized")
+	}
+	var rows []model.WebDAVProperty
+	tx := database.WithContext(ctx)
+	if includeSubtree {
+		if path != "/" {
+			tx = deadPropsSubtree(tx, path)
+		}
+	} else {
+		tx = tx.Where("path = ?", path)
+	}
+	if err := tx.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	byPath := make(map[string]map[xml.Name]Property, len(rows))
+	for _, row := range rows {
+		props := byPath[row.Path]
+		if props == nil {
+			props = make(map[xml.Name]Property, 1)
+			byPath[row.Path] = props
+		}
+		name := xml.Name{Space: row.Namespace, Local: row.Name}
+		props[name] = Property{
+			XMLName:  name,
+			Lang:     row.Lang,
+			InnerXML: row.InnerXML,
+		}
+	}
+	return byPath, nil
 }
 
 func withDeadPropsTransaction(ctx context.Context, fn func(*gorm.DB) error) error {
@@ -466,9 +525,45 @@ func findContentLength(ctx context.Context, ls LockSystem, name string, fi model
 func findLastModified(ctx context.Context, ls LockSystem, name string, fi model.Obj) (string, error) {
 	return fi.ModTime().UTC().Format(http.TimeFormat), nil
 }
+
+// containsASCIIFold reports whether s contains lowerNeedle (must be lowercase ASCII)
+// using case-insensitive ASCII matching with zero allocations.
+func containsASCIIFold(s, lowerNeedle string) bool {
+	m := len(lowerNeedle)
+	if len(s) < m {
+		return false
+	}
+	first := lowerNeedle[0]
+	limit := len(s) - m
+	for i := 0; i <= limit; i++ {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		match := true
+		for j := 1; j < m; j++ {
+			cj := s[i+j]
+			if 'A' <= cj && cj <= 'Z' {
+				cj += 'a' - 'A'
+			}
+			if cj != lowerNeedle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
 func findCreationDate(ctx context.Context, ls LockSystem, name string, fi model.Obj) (string, error) {
-	userAgent := ctx.Value(conf.UserAgentKey).(string)
-	if strings.Contains(strings.ToLower(userAgent), "microsoft-webdav") {
+	userAgent, _ := ctx.Value(conf.UserAgentKey).(string)
+	if containsASCIIFold(userAgent, "microsoft-webdav") {
 		return fi.CreateTime().UTC().Format(http.TimeFormat), nil
 	}
 	return fi.CreateTime().UTC().Format(time.RFC3339), nil

@@ -165,3 +165,73 @@ func TestDeadPropsTransactionContextCancelDoesNotPoisonPool(t *testing.T) {
 		t.Fatalf("committed property = %#v, found=%v", got, ok)
 	}
 }
+
+func TestWebDAVLiveOnlyPropsZeroQueries(t *testing.T) {
+	queries := countWebDAVQueries(t)
+	ctx := context.WithValue(t.Context(), conf.UserAgentKey, "Microsoft-WebDAV-MiniRedir/10.0")
+	liveList := []xml.Name{
+		{Space: "DAV:", Local: "resourcetype"},
+		{Space: "DAV:", Local: "displayname"},
+		{Space: "DAV:", Local: "getcontentlength"},
+		{Space: "DAV:", Local: "getlastmodified"},
+		{Space: "DAV:", Local: "creationdate"},
+		{Space: "DAV:", Local: "getetag"},
+	}
+	got, err := props(ctx, nil, "/dir/file.txt", &model.Object{Name: "file.txt", Size: 42}, liveList)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *queries != 0 {
+		t.Fatalf("live-only props executed %d SQL queries, want 0", *queries)
+	}
+	if len(got) != 1 || got[0].Status != 200 || len(got[0].Props) != len(liveList) {
+		t.Fatalf("unexpected live propstats: %#v", got)
+	}
+}
+
+func TestWebDAVPreloadDeadPropsSubtree(t *testing.T) {
+	queries := countWebDAVQueries(t)
+	rows := []model.WebDAVProperty{
+		{Path: "/dir", Namespace: "urn:test", Name: "root", InnerXML: []byte("r")},
+		{Path: "/dir/a.txt", Namespace: "urn:test", Name: "child", InnerXML: []byte("a")},
+		{Path: "/dir_other/b.txt", Namespace: "urn:test", Name: "sibling", InnerXML: []byte("b")},
+	}
+	for i := range rows {
+		if err := db.GetDb().Create(&rows[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	*queries = 0
+	byPath, err := preloadDeadProps(t.Context(), "/dir", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *queries != 1 {
+		t.Fatalf("preloadDeadProps executed %d SQL queries, want 1", *queries)
+	}
+	if len(byPath) != 2 || byPath["/dir_other/b.txt"] != nil {
+		t.Fatalf("unexpected preloaded paths: %#v", byPath)
+	}
+	if string(byPath["/dir/a.txt"][xml.Name{Space: "urn:test", Local: "child"}].InnerXML) != "a" {
+		t.Fatalf("missing child dead property: %#v", byPath["/dir/a.txt"])
+	}
+}
+
+func BenchmarkWebDAVLiveProps(b *testing.B) {
+	queries := countWebDAVQueries(b)
+	ctx := context.WithValue(b.Context(), conf.UserAgentKey, "rclone/v1.75")
+	obj := &model.Object{Name: "movie.mp4", Size: 1048576}
+	liveList := []xml.Name{
+		{Space: "DAV:", Local: "resourcetype"},
+		{Space: "DAV:", Local: "getcontentlength"},
+		{Space: "DAV:", Local: "getlastmodified"},
+		{Space: "DAV:", Local: "getetag"},
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := props(ctx, nil, "/movies/movie.mp4", obj, liveList); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(float64(*queries)/float64(b.N), "queries/op")
+}

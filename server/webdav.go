@@ -71,10 +71,10 @@ func parseBasicAuth(auth string) (username, password string, ok bool) {
 func WebDAVAuth(ctx context.Context, c *app.RequestContext) {
 	ip := c.ClientIP()
 	method := string(c.Request.Method())
-	guest, _ := op.GetGuest()
 	count, cok := model.LoginCache.Get(ip)
 	if cok && count >= model.DefaultMaxAuthRetries {
 		if method == "OPTIONS" {
+			guest, _ := op.GetGuest()
 			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
 			c.Next(ctx)
 			return
@@ -109,6 +109,7 @@ func WebDAVAuth(ctx context.Context, c *app.RequestContext) {
 			}
 		}
 		if method == "OPTIONS" {
+			guest, _ := op.GetGuest()
 			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
 			c.Next(ctx)
 			return
@@ -121,6 +122,7 @@ func WebDAVAuth(ctx context.Context, c *app.RequestContext) {
 	user, err := tryLogin(username, password)
 	if err != nil {
 		if method == "OPTIONS" {
+			guest, _ := op.GetGuest()
 			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
 			c.Next(ctx)
 			return
@@ -145,9 +147,12 @@ func WebDAVAuth(ctx context.Context, c *app.RequestContext) {
 		c.Abort()
 		return
 	}
-	model.LoginCache.Del(ip)
+	if cok {
+		model.LoginCache.Del(ip)
+	}
 	if user.Disabled || !user.CanWebdavRead() {
 		if method == "OPTIONS" {
+			guest, _ := op.GetGuest()
 			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
 			c.Next(ctx)
 			return

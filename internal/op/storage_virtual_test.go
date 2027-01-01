@@ -80,3 +80,26 @@ func BenchmarkStorageVirtualFiles(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkGetBalancedStorage(b *testing.B) {
+	for _, count := range []int{10, 100, 1000} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			const prefix = "/routing-bench"
+			for i := range count {
+				mount := fmt.Sprintf("%s/m%d", prefix, i)
+				storagesMap.Store(mount, &detailsDriver{Storage: model.Storage{MountPath: mount}})
+				b.Cleanup(func() { storagesMap.Delete(mount) })
+			}
+			target := fmt.Sprintf("%s/m%d/a/b/c/file.mp4", prefix, count/2)
+			if GetBalancedStorage(target) == nil {
+				b.Fatal("expected matched storage")
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if GetBalancedStorage(target) == nil {
+					b.Fatal("expected matched storage")
+				}
+			}
+		})
+	}
+}

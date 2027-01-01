@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	stdpath "path"
-	"slices"
 	"strings"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/cache"
@@ -182,11 +181,5 @@ func canProxy(storage driver.Driver, filename string) bool {
 	if storage.Config().MustProxy() || storage.GetStorage().WebProxy || storage.GetStorage().WebdavProxyURL() {
 		return true
 	}
-	if slices.Contains(conf.SlicesMap[conf.ProxyTypes], utils.Ext(filename)) {
-		return true
-	}
-	if slices.Contains(conf.SlicesMap[conf.TextTypes], utils.Ext(filename)) {
-		return true
-	}
-	return false
+	return utils.IsProxyOrTextExt(filename)
 }

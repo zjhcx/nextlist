@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	stdpath "path"
-	"slices"
 	"time"
 
 	"errors"
@@ -165,13 +164,7 @@ func canProxyFile(storage driver.Driver, filename string) bool {
 	if storage.Config().MustProxy() || storage.GetStorage().WebProxy {
 		return true
 	}
-	if slices.Contains(conf.SlicesMap[conf.ProxyTypes], utils.Ext(filename)) {
-		return true
-	}
-	if slices.Contains(conf.SlicesMap[conf.TextTypes], utils.Ext(filename)) {
-		return true
-	}
-	return false
+	return utils.IsProxyOrTextExt(filename)
 }
 
 func proxyFileURL(ctx context.Context, reqPath string, meta *model.Meta, storage *model.Storage, linkType string) string {

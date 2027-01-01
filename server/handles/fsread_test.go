@@ -5,7 +5,10 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
+	"github.com/OpenListTeam/OpenList/v4/internal/op"
+	"github.com/OpenListTeam/OpenList/v4/internal/sign"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/cloudwego/hertz/pkg/app"
@@ -85,6 +88,32 @@ func BenchmarkToObjsResp(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				toObjsResp(objs, "/", false)
+			}
+		})
+	}
+}
+
+func BenchmarkToObjsRespSignedFiles(b *testing.B) {
+	op.Cache.SetSetting(conf.Token, &model.SettingItem{Key: conf.Token, Value: "bench-token"})
+	op.Cache.SetSetting(conf.LinkExpiration, &model.SettingItem{Key: conf.LinkExpiration, Value: "0"})
+	op.Cache.SetSetting(conf.SignAll, &model.SettingItem{Key: conf.SignAll, Value: "false"})
+	conf.SlicesMap[conf.VideoTypes] = []string{"mp4", "mkv", "avi", "mov", "webm"}
+	conf.RebuildTypeMaps()
+	sign.Instance()
+	for _, n := range []int{100, 1000, 10000} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			objs := make([]model.Obj, n)
+			for i := range objs {
+				objs[i] = &model.Object{
+					Name:     "video_" + strconv.Itoa(i) + ".MP4",
+					Size:     1024 * 1024,
+					IsFolder: false,
+					HashInfo: utils.NewHashInfo(utils.MD5, "d41d8cd98f00b204e9800998ecf8427e"),
+				}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				toObjsResp(objs, "/movies/2026", true)
 			}
 		})
 	}

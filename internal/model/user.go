@@ -1,11 +1,14 @@
 package model
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
+	"unsafe"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
@@ -81,14 +84,23 @@ func (u *User) IsAdmin() bool {
 }
 
 func (u *User) ValidateRawPassword(password string) error {
-	return u.ValidatePwdStaticHash(StaticHash(password))
+	var staticHex [sha256.Size * 2]byte
+	sha256DashHexInto(&staticHex, password, StaticHashSalt)
+	var finalHex [sha256.Size * 2]byte
+	sha256DashBytesStrHexInto(&finalHex, staticHex[:], u.Salt)
+	if len(u.PwdHash) != len(finalHex) || subtle.ConstantTimeCompare(unsafe.Slice(unsafe.StringData(u.PwdHash), len(u.PwdHash)), finalHex[:]) != 1 {
+		return errs.WrongPassword
+	}
+	return nil
 }
 
 func (u *User) ValidatePwdStaticHash(pwdStaticHash string) error {
 	if pwdStaticHash == "" {
 		return errs.EmptyPassword
 	}
-	if subtle.ConstantTimeCompare([]byte(u.PwdHash), []byte(HashPwd(pwdStaticHash, u.Salt))) != 1 {
+	var finalHex [sha256.Size * 2]byte
+	sha256DashHexInto(&finalHex, pwdStaticHash, u.Salt)
+	if len(u.PwdHash) != len(finalHex) || subtle.ConstantTimeCompare(unsafe.Slice(unsafe.StringData(u.PwdHash), len(u.PwdHash)), finalHex[:]) != 1 {
 		return errs.WrongPassword
 	}
 	return nil
@@ -233,16 +245,70 @@ func (u *User) JoinPath(reqPath string) (string, error) {
 	return utils.JoinBasePath(u.BasePath, reqPath)
 }
 
+func sha256DashHexInto(dst *[sha256.Size * 2]byte, left, right string) {
+	total := len(left) + 1 + len(right)
+	if total <= 256 {
+		var buf [256]byte
+		n := copy(buf[:], left)
+		buf[n] = '-'
+		n++
+		n += copy(buf[n:], right)
+		sum := sha256.Sum256(buf[:n])
+		hex.Encode(dst[:], sum[:])
+		return
+	}
+	h := sha256.New()
+	if len(left) > 0 {
+		_, _ = h.Write(unsafe.Slice(unsafe.StringData(left), len(left)))
+	}
+	_, _ = h.Write([]byte{'-'})
+	if len(right) > 0 {
+		_, _ = h.Write(unsafe.Slice(unsafe.StringData(right), len(right)))
+	}
+	var sum [sha256.Size]byte
+	hex.Encode(dst[:], h.Sum(sum[:0]))
+}
+
+func sha256DashBytesStrHexInto(dst *[sha256.Size * 2]byte, left []byte, right string) {
+	total := len(left) + 1 + len(right)
+	if total <= 256 {
+		var buf [256]byte
+		n := copy(buf[:], left)
+		buf[n] = '-'
+		n++
+		n += copy(buf[n:], right)
+		sum := sha256.Sum256(buf[:n])
+		hex.Encode(dst[:], sum[:])
+		return
+	}
+	h := sha256.New()
+	_, _ = h.Write(left)
+	_, _ = h.Write([]byte{'-'})
+	if len(right) > 0 {
+		_, _ = h.Write(unsafe.Slice(unsafe.StringData(right), len(right)))
+	}
+	var sum [sha256.Size]byte
+	hex.Encode(dst[:], h.Sum(sum[:0]))
+}
+
 func StaticHash(password string) string {
-	return utils.HashData(utils.SHA256, []byte(fmt.Sprintf("%s-%s", password, StaticHashSalt)))
+	var out [sha256.Size * 2]byte
+	sha256DashHexInto(&out, password, StaticHashSalt)
+	return string(out[:])
 }
 
 func HashPwd(static string, salt string) string {
-	return utils.HashData(utils.SHA256, []byte(fmt.Sprintf("%s-%s", static, salt)))
+	var out [sha256.Size * 2]byte
+	sha256DashHexInto(&out, static, salt)
+	return string(out[:])
 }
 
 func TwoHashPwd(password string, salt string) string {
-	return HashPwd(StaticHash(password), salt)
+	var staticHex [sha256.Size * 2]byte
+	sha256DashHexInto(&staticHex, password, StaticHashSalt)
+	var finalHex [sha256.Size * 2]byte
+	sha256DashBytesStrHexInto(&finalHex, staticHex[:], salt)
+	return string(finalHex[:])
 }
 
 func (u *User) WebAuthnID() []byte {

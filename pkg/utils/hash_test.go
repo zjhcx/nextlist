@@ -2,9 +2,11 @@ package utils
 
 import (
 	"bytes"
+	"encoding/json"
+	"testing"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 type hashTest struct {
@@ -63,4 +65,45 @@ func TestMultiHasher(t *testing.T) {
 		assert.Equal(t, newHi.h, hashInfo.h)
 
 	}
+}
+
+func TestHashInfoStringParity(t *testing.T) {
+	assert.Equal(t, "null", HashInfo{}.String())
+	assert.Equal(t, "{}", NewHashInfo(nil, "").String())
+
+	cases := []map[*HashType]string{
+		{MD5: "d41d8cd98f00b204e9800998ecf8427e"},
+		{
+			SHA256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+			MD5:    "d41d8cd98f00b204e9800998ecf8427e",
+			SHA1:   "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+		},
+		{MD5: `special"quote<&>\value`},
+	}
+	for _, m := range cases {
+		raw, err := json.Marshal(m)
+		require.NoError(t, err)
+		assert.Equal(t, string(raw), NewHashInfoByMap(m).String())
+	}
+}
+
+func BenchmarkHashInfoString(b *testing.B) {
+	single := NewHashInfo(MD5, "d41d8cd98f00b204e9800998ecf8427e")
+	multi := NewHashInfoByMap(map[*HashType]string{
+		MD5:    "d41d8cd98f00b204e9800998ecf8427e",
+		SHA1:   "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+		SHA256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+	})
+	b.Run("single", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = single.String()
+		}
+	})
+	b.Run("multi3", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = multi.String()
+		}
+	})
 }

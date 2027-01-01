@@ -139,22 +139,166 @@ func CreateTempFile(r io.Reader, size int64) (*os.File, error) {
 	return f, nil
 }
 
+// withLowerExt invokes fn with the lowercased extension of filename without
+// allocating on the heap for common ASCII extensions (up to 32 bytes).
+func withLowerExt[R any](filename string, fn func(ext string) R) R {
+	raw := SourceExt(filename)
+	hasUpper := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c >= 0x80 {
+			return fn(strings.ToLower(raw))
+		}
+		if 'A' <= c && c <= 'Z' {
+			hasUpper = true
+		}
+	}
+	if !hasUpper {
+		return fn(raw)
+	}
+	if len(raw) <= 32 {
+		var buf [32]byte
+		for i := 0; i < len(raw); i++ {
+			c := raw[i]
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			buf[i] = c
+		}
+		return fn(string(buf[:len(raw)]))
+	}
+	return fn(strings.ToLower(raw))
+}
+
 // GetFileType get file type
 func GetFileType(filename string) int {
+	if tm := conf.ActiveTypeMaps.Load(); tm != nil {
+		raw := SourceExt(filename)
+		hasUpper := false
+		for i := 0; i < len(raw); i++ {
+			c := raw[i]
+			if c >= 0x80 {
+				if t, ok := tm.FileType[strings.ToLower(raw)]; ok {
+					return t
+				}
+				return conf.UNKNOWN
+			}
+			if 'A' <= c && c <= 'Z' {
+				hasUpper = true
+			}
+		}
+		if !hasUpper {
+			if t, ok := tm.FileType[raw]; ok {
+				return t
+			}
+			return conf.UNKNOWN
+		}
+		if len(raw) <= 32 {
+			var buf [32]byte
+			for i := 0; i < len(raw); i++ {
+				c := raw[i]
+				if 'A' <= c && c <= 'Z' {
+					c += 'a' - 'A'
+				}
+				buf[i] = c
+			}
+			if t, ok := tm.FileType[string(buf[:len(raw)])]; ok {
+				return t
+			}
+			return conf.UNKNOWN
+		}
+		if t, ok := tm.FileType[strings.ToLower(raw)]; ok {
+			return t
+		}
+		return conf.UNKNOWN
+	}
+	return withLowerExt(filename, func(ext string) int {
+		if slices.Contains(conf.SlicesMap[conf.AudioTypes], ext) {
+			return conf.AUDIO
+		}
+		if slices.Contains(conf.SlicesMap[conf.VideoTypes], ext) {
+			return conf.VIDEO
+		}
+		if slices.Contains(conf.SlicesMap[conf.ImageTypes], ext) {
+			return conf.IMAGE
+		}
+		if slices.Contains(conf.SlicesMap[conf.TextTypes], ext) {
+			return conf.TEXT
+		}
+		return conf.UNKNOWN
+	})
+}
+
+// IsProxyExt reports whether filename's extension is listed in conf.ProxyTypes.
+func IsProxyExt(filename string) bool {
+	if tm := conf.ActiveTypeMaps.Load(); tm != nil {
+		raw := SourceExt(filename)
+		if len(raw) <= 32 {
+			var buf [32]byte
+			hasUpper := false
+			nonASCII := false
+			for i := 0; i < len(raw); i++ {
+				c := raw[i]
+				if c >= 0x80 {
+					nonASCII = true
+					break
+				}
+				if 'A' <= c && c <= 'Z' {
+					hasUpper = true
+					c += 'a' - 'A'
+				}
+				buf[i] = c
+			}
+			if !nonASCII {
+				if !hasUpper {
+					_, ok := tm.ProxyExt[raw]
+					return ok
+				}
+				_, ok := tm.ProxyExt[string(buf[:len(raw)])]
+				return ok
+			}
+		}
+		_, ok := tm.ProxyExt[strings.ToLower(raw)]
+		return ok
+	}
+	return slices.Contains(conf.SlicesMap[conf.ProxyTypes], Ext(filename))
+}
+
+// IsProxyOrTextExt reports whether filename's extension is in conf.ProxyTypes or conf.TextTypes.
+func IsProxyOrTextExt(filename string) bool {
+	if tm := conf.ActiveTypeMaps.Load(); tm != nil {
+		raw := SourceExt(filename)
+		if len(raw) <= 32 {
+			var buf [32]byte
+			hasUpper := false
+			nonASCII := false
+			for i := 0; i < len(raw); i++ {
+				c := raw[i]
+				if c >= 0x80 {
+					nonASCII = true
+					break
+				}
+				if 'A' <= c && c <= 'Z' {
+					hasUpper = true
+					c += 'a' - 'A'
+				}
+				buf[i] = c
+			}
+			if !nonASCII {
+				if !hasUpper {
+					_, ok := tm.ProxyOrTextExt[raw]
+					return ok
+				}
+				_, ok := tm.ProxyOrTextExt[string(buf[:len(raw)])]
+				return ok
+			}
+		}
+		_, ok := tm.ProxyOrTextExt[strings.ToLower(raw)]
+		return ok
+	}
 	ext := Ext(filename)
-	if slices.Contains(conf.SlicesMap[conf.AudioTypes], ext) {
-		return conf.AUDIO
-	}
-	if slices.Contains(conf.SlicesMap[conf.VideoTypes], ext) {
-		return conf.VIDEO
-	}
-	if slices.Contains(conf.SlicesMap[conf.ImageTypes], ext) {
-		return conf.IMAGE
-	}
-	if slices.Contains(conf.SlicesMap[conf.TextTypes], ext) {
-		return conf.TEXT
-	}
-	return conf.UNKNOWN
+	return slices.Contains(conf.SlicesMap[conf.ProxyTypes], ext) ||
+		slices.Contains(conf.SlicesMap[conf.TextTypes], ext)
 }
 
 func GetObjType(filename string, isDir bool) int {

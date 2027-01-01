@@ -136,7 +136,7 @@ func paginateObjs(objs []model.Obj, page, perPage int) (int, []model.Obj) {
 	return total, objs[start:end]
 }
 
-func fsObjResp(obj model.Obj, parent string, encrypt bool) handles.ObjResp {
+func fsObjRespWithSign(obj model.Obj, signStr string) handles.ObjResp {
 	thumb, _ := model.GetThumb(obj)
 	mountDetails, _ := model.GetStorageDetails(obj)
 	name, isDir := obj.GetName(), obj.IsDir()
@@ -147,7 +147,7 @@ func fsObjResp(obj model.Obj, parent string, encrypt bool) handles.ObjResp {
 		IsDir:        isDir,
 		Modified:     obj.ModTime(),
 		Created:      obj.CreateTime(),
-		Sign:         common.Sign(obj, parent, encrypt),
+		Sign:         signStr,
 		Thumb:        thumb,
 		Type:         utils.GetObjType(name, isDir),
 		HashInfoStr:  hash.String(),
@@ -156,10 +156,15 @@ func fsObjResp(obj model.Obj, parent string, encrypt bool) handles.ObjResp {
 	}
 }
 
+func fsObjResp(obj model.Obj, parent string, encrypt bool) handles.ObjResp {
+	return fsObjRespWithSign(obj, common.Sign(obj, parent, encrypt))
+}
+
 func toObjResp(objs []model.Obj, parent string, encrypt bool) []handles.ObjResp {
+	signer := common.NewBatchSigner(parent, encrypt)
 	resp := make([]handles.ObjResp, len(objs))
 	for i, obj := range objs {
-		resp[i] = fsObjResp(obj, parent, encrypt)
+		resp[i] = fsObjRespWithSign(obj, signer.Sign(obj))
 	}
 	return resp
 }
