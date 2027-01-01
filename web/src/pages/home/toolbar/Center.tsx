@@ -44,14 +44,12 @@ export const Center = () => {
             transition={{ duration: 0.2 }}
           >
             <HStack
+              class="glass-overlay-blur"
               p="$2"
               bgColor={useColorModeValue("white", "#000000d0")()}
               spacing="$1"
               shadow="0px 10px 30px -5px rgba(0, 0, 0, 0.3)"
               rounded="$lg"
-              css={{
-                backdropFilter: "blur(8px)",
-              }}
             >
               <Show when={!isShare() && objStore.write}>
                 <For

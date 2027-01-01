@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
@@ -18,7 +19,7 @@ import (
 	"gorm.io/gorm"
 )
 
-var metaCache = cache.NewMemCache(cache.WithShards[*model.Meta](2))
+var metaCache = cache.NewMemCache(cache.WithShards[*model.Meta](max(2, conf.ActiveRuntimeProfile().CPUCores*2)))
 var metaSnapshotMu sync.RWMutex
 var metaSnapshot map[string]*model.Meta // nil values mark ambiguous folded paths
 var metaG singleflight.Group[*model.Meta]
@@ -125,7 +126,11 @@ func GetMetaByPath(path string) (*model.Meta, error) {
 
 func cacheMeta(path string, meta *model.Meta) {
 	if meta == nil {
-		metaCache.Set(path, nil)
+		ttl := Cache.GetTTLPolicy().MetaTTL
+		if ttl <= 0 {
+			ttl = time.Minute
+		}
+		metaCache.Set(path, nil, cache.WithEx[*model.Meta](ttl))
 	} else {
 		metaCache.Set(path, meta, cache.WithEx[*model.Meta](time.Hour))
 	}

@@ -85,7 +85,25 @@ var (
 	// 限制HybridCache手动管理内存单次的扩容大小，超过该阈值将分多次扩容。
 	// MinFreeMemory大于0时，也限制 Downloader 的PartSize
 	MaxBlockLimit uint64 = 16 * 1024 * 1024
+
+	effectiveMemoryTotal atomic.Uint64
 )
+
+// SetEffectiveMemoryTotal overrides the effective memory ceiling (0 clears the
+// override and re-detects from the live host/cgroup environment) and refreshes
+// the active RuntimeProfile.
+func SetEffectiveMemoryTotal(bytes uint64) {
+	effectiveMemoryTotal.Store(bytes)
+	RefreshRuntimeProfile()
+}
+
+// GetEffectiveMemoryTotal returns the detected or overridden effective memory ceiling in bytes.
+func GetEffectiveMemoryTotal() uint64 {
+	if v := effectiveMemoryTotal.Load(); v > 0 {
+		return v
+	}
+	return ActiveRuntimeProfile().EffectiveMemory
+}
 
 var (
 	RawIndexHtml string

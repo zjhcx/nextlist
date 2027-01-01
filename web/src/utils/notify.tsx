@@ -17,9 +17,9 @@ const notify = {
       render: (props) => {
         return (
           <Box
+            class="glass-overlay-blur"
             css={{
               display: "flex",
-              backdropFilter: "blur(8px)",
               backgroundColor: alphaBgColor(),
               boxShadow: "$md",
               borderRadius: "$lg",

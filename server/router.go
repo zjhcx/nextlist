@@ -22,10 +22,14 @@ import (
 )
 
 func Init(e *server.Hertz) {
-	// Tune Hertz's streaming copy buffer pool from the 4 KiB default to 128 KiB
-	// to cut read/write/flush syscalls by 32x on large file streaming responses.
+	// Size Hertz's streaming copy buffer pool dynamically from the active runtime
+	// profile so syscall amortization balances cleanly against per-stream RAM.
 	hutils.CopyBufPool.New = func() any {
-		return make([]byte, 128*1024)
+		bufSize := conf.ActiveRuntimeProfile().StreamCopyBufferSize
+		if bufSize <= 0 {
+			bufSize = 32 * 1024
+		}
+		return make([]byte, bufSize)
 	}
 	if !slices.Contains([]string{"", "/"}, conf.URL.Path) {
 		e.GET("/", func(ctx context.Context, c *app.RequestContext) {

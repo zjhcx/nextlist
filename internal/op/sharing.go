@@ -8,6 +8,7 @@ import (
 
 	"errors"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
@@ -42,7 +43,7 @@ func makeJoined(sdb []model.SharingDB) []model.Sharing {
 	})
 }
 
-var sharingCache = cache.NewMemCache(cache.WithShards[*model.Sharing](8))
+var sharingCache = cache.NewMemCache(cache.WithShards[*model.Sharing](max(2, conf.ActiveRuntimeProfile().CPUCores*2)))
 var sharingG singleflight.Group[*model.Sharing]
 var sharingAccessCache = cache.NewMemCache[struct{}]()
 
@@ -126,11 +127,18 @@ func GetSharingById(id string, refresh ...bool) (*model.Sharing, error) {
 		if err = utils.Json.UnmarshalFromString(s.FilesRaw, &files); err != nil {
 			files = make([]string, 0)
 		}
-		return &model.Sharing{
+		res := &model.Sharing{
 			SharingDB: s,
 			Files:     files,
 			Creator:   creator,
-		}, nil
+		}
+		policy := Cache.GetTTLPolicy()
+		ttl := policy.MetaTTL + policy.MetaStaleTTL
+		if ttl <= 0 {
+			ttl = time.Minute
+		}
+		sharingCache.Set(id, res, cache.WithEx[*model.Sharing](ttl))
+		return res, nil
 	})
 	return sharing, err
 }
@@ -222,5 +230,6 @@ func DeleteSharing(sid string) error {
 }
 
 func DeleteSharingsByCreatorId(creatorId uint) error {
+	sharingCache.Clear()
 	return db.DeleteSharingsByCreatorId(creatorId)
 }

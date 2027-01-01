@@ -213,7 +213,9 @@ func NewHybridCache(blockSize, maxMemorySize uint64) (hc *HybridCache, err error
 	if conf.MinFreeMemory > 0 {
 		// 策略1: Go自动内存管理
 		if maxMemorySize <= conf.AutoMemoryLimit {
-			return &HybridCache{backingStore: &BufferStore{}, blockSize: blockSize}, nil
+			if maxMemorySize == 0 || mem.MemoryGrowCheck(maxMemorySize) == nil {
+				return &HybridCache{backingStore: &BufferStore{}, blockSize: blockSize}, nil
+			}
 		}
 
 		// 策略2: 手动内存管理

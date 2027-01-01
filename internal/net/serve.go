@@ -316,7 +316,11 @@ func RequestHttp(ctx context.Context, httpMethod string, headerOverride http.Hea
 			defer gzipReader.Close()
 			reader = gzipReader
 		}
-		all, _ := io.ReadAll(reader)
+		errCap := conf.ActiveRuntimeProfile().MaxErrorBodyBytes
+		if errCap <= 0 {
+			errCap = 64 * 1024
+		}
+		all, _ := io.ReadAll(io.LimitReader(reader, errCap))
 		msg := string(all)
 		log.Debugln(msg)
 		return nil, fmt.Errorf("http request [%s] failure,status: %w response:%s", URL, HttpStatusCodeError(res.StatusCode), msg)
@@ -347,23 +351,63 @@ func HttpClient() *http.Client {
 	return httpClient
 }
 
-// NewOptimizedTransport creates a pooled HTTP/1.1 + HTTP/2 transport tuned for
-// high-throughput cloud storage API and streaming workloads.
+func safeDialContext(dialer *gonet.Dialer) func(ctx context.Context, network, addr string) (gonet.Conn, error) {
+	return func(ctx context.Context, network, addr string) (gonet.Conn, error) {
+		host, port, err := gonet.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		if ip := gonet.ParseIP(host); ip != nil {
+			if isCloudMetadataIP(ip) {
+				return nil, ErrCloudMetadataEndpoint
+			}
+			return dialer.DialContext(ctx, network, addr)
+		}
+		resolver := dialer.Resolver
+		if resolver == nil {
+			resolver = gonet.DefaultResolver
+		}
+		addrs, err := resolver.LookupIPAddr(ctx, host)
+		if err != nil || len(addrs) == 0 {
+			return nil, errs.Wrapf(err, "failed to resolve host: %s", host)
+		}
+		for _, a := range addrs {
+			if isCloudMetadataIP(a.IP) {
+				return nil, ErrCloudMetadataEndpoint
+			}
+		}
+		var lastErr error
+		for _, a := range addrs {
+			conn, dialErr := dialer.DialContext(ctx, network, gonet.JoinHostPort(a.IP.String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		return nil, lastErr
+	}
+}
+
+// NewOptimizedTransport creates a pooled HTTP/1.1 + HTTP/2 transport whose idle
+// connection budget, per-host pool cap, idle timeout, and socket buffer sizes
+// scale continuously with the active runtime profile.
 func NewOptimizedTransport(insecureSkipVerify bool) *http.Transport {
+	p := conf.ActiveRuntimeProfile()
+	dialer := &gonet.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
 	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&gonet.Dialer{
-			Timeout:   30 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           safeDialContext(dialer),
 		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          256,
-		MaxIdleConnsPerHost:   32,
-		IdleConnTimeout:       90 * time.Second,
+		MaxIdleConns:          p.HTTPMaxIdleConns,
+		MaxIdleConnsPerHost:   p.HTTPMaxIdleConnsPerHost,
+		IdleConnTimeout:       p.IdleResourceTTL,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
-		ReadBufferSize:        64 * 1024,
-		WriteBufferSize:       64 * 1024,
+		ReadBufferSize:        p.HTTPBufferSize,
+		WriteBufferSize:       p.HTTPBufferSize,
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: insecureSkipVerify},
 	}
 
@@ -380,12 +424,22 @@ func NewHttpClient() *http.Client {
 
 	return &http.Client{
 		Timeout:   time.Hour * 48,
-		Transport: &safeTransport{base: transport},
+		Transport: &safeTransport{base: transport, dialValidated: true},
 	}
 }
 
 type safeTransport struct {
-	base http.RoundTripper
+	base          http.RoundTripper
+	dialValidated bool
+}
+
+func requestUsesProxy(rt http.RoundTripper, req *http.Request) bool {
+	tr, ok := rt.(*http.Transport)
+	if !ok || tr.Proxy == nil {
+		return false
+	}
+	u, err := tr.Proxy(req)
+	return err != nil || u != nil
 }
 
 func (t *safeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -394,6 +448,9 @@ func (t *safeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if isCloudMetadataIP(ip) {
 			return nil, ErrCloudMetadataEndpoint
 		}
+		return t.base.RoundTrip(req)
+	}
+	if t.dialValidated && !requestUsesProxy(t.base, req) {
 		return t.base.RoundTrip(req)
 	}
 	addrs, err := gonet.DefaultResolver.LookupIPAddr(req.Context(), host)

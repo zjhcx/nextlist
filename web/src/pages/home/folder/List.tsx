@@ -59,15 +59,17 @@ export const ListTitle = (props: {
 
   createEffect(() => {
     if (props.initialOrder !== undefined) {
-      setOrderBy(props.initialOrder)
-      setReverse(props.initialReverse ?? false)
+      batch(() => {
+        setOrderBy(props.initialOrder)
+        setReverse(props.initialReverse ?? false)
+      })
     }
   })
 
   createEffect(() => {
-    if (orderBy()) {
-      saveSortState(pathname(), { orderBy: orderBy()!, reverse: reverse() })
-      props.sortCallback(orderBy()!, reverse())
+    const order = orderBy()
+    if (order) {
+      props.sortCallback(order, reverse())
     }
   })
 
@@ -79,14 +81,14 @@ export const ListTitle = (props: {
       textAlign: col.textAlign as any,
       cursor: "pointer",
       onClick: () => {
-        if (col.name === orderBy()) {
-          setReverse(!reverse())
-        } else {
-          batch(() => {
-            setOrderBy(col.name as OrderBy)
-            setReverse(false)
-          })
-        }
+        const nextOrder =
+          col.name === orderBy() ? orderBy()! : (col.name as OrderBy)
+        const nextReverse = col.name === orderBy() ? !reverse() : false
+        saveSortState(pathname(), { orderBy: nextOrder, reverse: nextReverse })
+        batch(() => {
+          setOrderBy(nextOrder)
+          setReverse(nextReverse)
+        })
       },
     }
   }
@@ -134,9 +136,10 @@ const ListLayout = () => {
   onMount(() => {
     const saved = loadSortState(pathname())
     if (saved) {
-      setInitialOrder(saved.orderBy as OrderBy)
-      setInitialReverse(saved.reverse)
-      sortObjs(saved.orderBy as OrderBy, saved.reverse)
+      batch(() => {
+        setInitialOrder(saved.orderBy as OrderBy)
+        setInitialReverse(saved.reverse)
+      })
     }
   })
 

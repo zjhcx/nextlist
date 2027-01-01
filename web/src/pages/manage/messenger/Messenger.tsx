@@ -5,10 +5,12 @@ import { Dynamic } from "solid-js/web"
 import { useFetch, useT } from "~/hooks"
 import { PEmptyResp, PResp } from "~/types"
 import {
+  computeAdaptivePollDelay,
   handleRespWithNotifySuccess,
   handleRespWithoutNotify,
   notify,
   r,
+  subscribeEnvironmentChange,
 } from "~/utils"
 import { StringShow, ImageShow } from "./Show"
 
@@ -35,18 +37,72 @@ export const Messenger = () => {
     }),
   )
   const [received, setReceived] = createStore<Message[]>([])
+  let inFlight = false
+  let lastDurationMs = 50
+  let lastChanged = false
+  let idleStreak = 0
   const get = async () => {
-    const resp = await getR()
-    handleRespWithoutNotify(resp, (msg) => {
-      setReceived(produce((msgs) => msgs.push(msg)))
-    })
+    if (document.hidden || inFlight) return
+    inFlight = true
+    const startedAt =
+      typeof performance !== "undefined" ? performance.now() : Date.now()
+    let gotMessage = false
+    try {
+      const resp = await getR()
+      handleRespWithoutNotify(resp, (msg) => {
+        gotMessage = true
+        setReceived(produce((msgs) => msgs.push(msg)))
+      })
+    } finally {
+      const endedAt =
+        typeof performance !== "undefined" ? performance.now() : Date.now()
+      lastDurationMs = Math.max(1, endedAt - startedAt)
+      lastChanged = gotMessage
+      idleStreak = gotMessage ? 0 : idleStreak + 1
+      inFlight = false
+    }
   }
   const send = async () => {
     const resp = await sendR()
     handleRespWithNotifySuccess(resp)
   }
-  const getInterval = setInterval(get, 1000)
-  onCleanup(() => clearInterval(getInterval))
+  let disposed = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const scheduleNext = () => {
+    if (disposed || document.hidden) return
+    if (timer !== undefined) clearTimeout(timer)
+    const delay = computeAdaptivePollDelay({
+      lastDurationMs,
+      changed: lastChanged,
+      idleStreak,
+    })
+    timer = setTimeout(async () => {
+      timer = undefined
+      if (disposed || document.hidden) return
+      await get()
+      scheduleNext()
+    }, delay)
+  }
+  scheduleNext()
+  const onEnvOrVisibilityChange = () => {
+    if (document.hidden) {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+      return
+    }
+    idleStreak = 0
+    get().finally(scheduleNext)
+  }
+  document.addEventListener("visibilitychange", onEnvOrVisibilityChange)
+  const unsubscribeEnv = subscribeEnvironmentChange(onEnvOrVisibilityChange)
+  onCleanup(() => {
+    disposed = true
+    if (timer !== undefined) clearTimeout(timer)
+    unsubscribeEnv()
+    document.removeEventListener("visibilitychange", onEnvOrVisibilityChange)
+  })
   return (
     <VStack spacing="$2" h="$full" alignItems="start">
       <VStack

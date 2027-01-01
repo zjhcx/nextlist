@@ -6,11 +6,8 @@ import {
   ProgressLabel,
   Text,
 } from "@hope-ui/solid"
-import { Motion } from "solid-motionone"
-import { useContextMenu } from "solid-contextmenu"
 import { batch, Show } from "solid-js"
-import { LinkWithPush } from "~/components"
-import { usePath, useRouter, useUtil } from "~/hooks"
+import { LinkWithBase } from "~/components"
 import {
   checkboxOpen,
   getMainColor,
@@ -19,7 +16,7 @@ import {
   OrderBy,
   selectIndex,
 } from "~/store"
-import { MountDetails, ObjType, StoreObj } from "~/types"
+import { ObjType, StoreObj } from "~/types"
 import {
   bus,
   formatDate,
@@ -31,7 +28,8 @@ import {
   nearlyFull,
 } from "~/utils"
 import { getIconByObj } from "~/utils/icon"
-import { ItemCheckbox, useSelectWithMouse } from "./helper"
+import { useFolderItemContext } from "./context"
+import { ItemCheckbox } from "./helper"
 
 export interface Col {
   name: OrderBy
@@ -46,122 +44,125 @@ export const cols: Col[] = [
 ]
 
 export const ListItem = (props: { obj: StoreObj; index: number }) => {
-  const { isHide } = useUtil()
+  const {
+    isHide,
+    setPathAs,
+    showMenu,
+    pushHref,
+    to,
+    openWithDoubleClick,
+    toggleWithClick,
+    restoreSelectionCache,
+  } = useFolderItemContext()
   if (isHide(props.obj)) {
     return null
   }
-  const { setPathAs } = usePath()
-  const { show } = useContextMenu({ id: 1 })
-  const { pushHref, to } = useRouter()
-  const { openWithDoubleClick, toggleWithClick, restoreSelectionCache } =
-    useSelectWithMouse()
   const filenameStyle = () => local["list_item_filename_overflow"]
+  const itemHref = () => pushHref(props.obj.name)
   return (
-    <Motion.div
-      initial={{ opacity: 0, scale: 0.95 }}
-      animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: 0.2 }}
-      style={{
-        width: "100%",
+    <HStack
+      classList={{ selected: !!props.obj.selected }}
+      class="list-item viselect-item"
+      data-index={props.index}
+      w="$full"
+      p="$2"
+      rounded="$lg"
+      transition="background-color 150ms ease, transform 150ms ease"
+      _hover={{
+        transform: "scale(1.01)",
+        bgColor: hoverColor(),
+      }}
+      as={LinkWithBase}
+      href={itemHref()}
+      cursor={
+        openWithDoubleClick() || toggleWithClick() ? "default" : "pointer"
+      }
+      bgColor={props.obj.selected ? hoverColor() : undefined}
+      on:dblclick={() => {
+        if (!openWithDoubleClick()) return
+        selectIndex(props.index, true, true)
+        to(itemHref())
+      }}
+      on:click={(e: MouseEvent) => {
+        e.preventDefault()
+        if (openWithDoubleClick()) return
+        if (e.ctrlKey || e.metaKey || e.shiftKey) return
+        if (!restoreSelectionCache()) return
+        if (toggleWithClick())
+          return selectIndex(props.index, !props.obj.selected)
+        to(itemHref())
+      }}
+      onMouseEnter={() => {
+        setPathAs(props.obj.name, props.obj.is_dir, true)
+      }}
+      onContextMenu={(e: MouseEvent) => {
+        batch(() => {
+          // if (!checkboxOpen()) {
+          //   toggleCheckbox();
+          // }
+          selectIndex(props.index, true, true)
+        })
+        showMenu(e, { props: props.obj })
       }}
     >
-      <HStack
-        classList={{ selected: !!props.obj.selected }}
-        class="list-item viselect-item"
-        data-index={props.index}
-        w="$full"
-        p="$2"
-        rounded="$lg"
-        transition="all 0.3s"
-        _hover={{
-          transform: "scale(1.01)",
-          bgColor: hoverColor(),
-        }}
-        as={LinkWithPush}
-        href={props.obj.name}
-        cursor={
-          openWithDoubleClick() || toggleWithClick() ? "default" : "pointer"
-        }
-        bgColor={props.obj.selected ? hoverColor() : undefined}
-        on:dblclick={() => {
-          if (!openWithDoubleClick()) return
-          selectIndex(props.index, true, true)
-          to(pushHref(props.obj.name))
-        }}
-        on:click={(e: MouseEvent) => {
-          e.preventDefault()
-          if (openWithDoubleClick()) return
-          if (e.ctrlKey || e.metaKey || e.shiftKey) return
-          if (!restoreSelectionCache()) return
-          if (toggleWithClick())
-            return selectIndex(props.index, !props.obj.selected)
-          to(pushHref(props.obj.name))
-        }}
-        onMouseEnter={() => {
-          setPathAs(props.obj.name, props.obj.is_dir, true)
-        }}
-        onContextMenu={(e: MouseEvent) => {
-          batch(() => {
-            // if (!checkboxOpen()) {
-            //   toggleCheckbox();
-            // }
-            selectIndex(props.index, true, true)
-          })
-          show(e, { props: props.obj })
-        }}
-      >
-        <HStack class="name-box" spacing="$1" w={cols[0].w}>
-          <Show when={checkboxOpen()}>
-            <ItemCheckbox
-              // colorScheme="neutral"
-              on:mousedown={(e: MouseEvent) => {
-                e.stopPropagation()
-              }}
-              on:click={(e: MouseEvent) => {
-                e.stopPropagation()
-              }}
-              checked={props.obj.selected}
-              onChange={(e: any) => {
-                selectIndex(props.index, e.target.checked)
-              }}
-            />
-          </Show>
-          <Icon
-            class="icon"
-            boxSize="$6"
-            color={getMainColor()}
-            as={getIconByObj(props.obj)}
-            mr="$1"
-            cursor={props.obj.type !== ObjType.IMAGE ? "inherit" : "pointer"}
-            on:click={(e: MouseEvent) => {
-              if (props.obj.type !== ObjType.IMAGE) return
-              if (e.ctrlKey || e.metaKey || e.shiftKey) return
-              if (!restoreSelectionCache()) return
-              bus.emit("gallery", props.obj.name)
-              e.preventDefault()
+      <HStack class="name-box" spacing="$1" w={cols[0].w}>
+        <Show when={checkboxOpen()}>
+          <ItemCheckbox
+            // colorScheme="neutral"
+            on:mousedown={(e: MouseEvent) => {
               e.stopPropagation()
             }}
-          />
-          <Text
-            class="name"
-            css={{
-              wordBreak: "break-all",
-              whiteSpace: filenameStyle() === "multi_line" ? "unset" : "nowrap",
-              "overflow-x":
-                filenameStyle() === "scrollable" ? "auto" : "hidden",
-              textOverflow:
-                filenameStyle() === "ellipsis" ? "ellipsis" : "unset",
-              "scrollbar-width": "none", // firefox
-              "&::-webkit-scrollbar": {
-                // webkit
-                display: "none",
-              },
+            on:click={(e: MouseEvent) => {
+              e.stopPropagation()
             }}
-            title={props.obj.name}
-          >
-            {props.obj.name}
+            checked={props.obj.selected}
+            onChange={(e: any) => {
+              selectIndex(props.index, e.target.checked)
+            }}
+          />
+        </Show>
+        <Icon
+          class="icon"
+          boxSize="$6"
+          color={getMainColor()}
+          as={getIconByObj(props.obj)}
+          mr="$1"
+          cursor={props.obj.type !== ObjType.IMAGE ? "inherit" : "pointer"}
+          on:click={(e: MouseEvent) => {
+            if (props.obj.type !== ObjType.IMAGE) return
+            if (e.ctrlKey || e.metaKey || e.shiftKey) return
+            if (!restoreSelectionCache()) return
+            bus.emit("gallery", props.obj.name)
+            e.preventDefault()
+            e.stopPropagation()
+          }}
+        />
+        <Text
+          class="name"
+          css={{
+            wordBreak: "break-all",
+            whiteSpace: filenameStyle() === "multi_line" ? "unset" : "nowrap",
+            "overflow-x": filenameStyle() === "scrollable" ? "auto" : "hidden",
+            textOverflow: filenameStyle() === "ellipsis" ? "ellipsis" : "unset",
+            "scrollbar-width": "none", // firefox
+            "&::-webkit-scrollbar": {
+              // webkit
+              display: "none",
+            },
+          }}
+          title={props.obj.name}
+        >
+          {props.obj.name}
+        </Text>
+      </HStack>
+      <Show
+        fallback={
+          <Text class="size" w={cols[1].w} textAlign={cols[1].textAlign as any}>
+            {getFileSize(props.obj.size)}
           </Text>
-        </HStack>
+        }
+        when={showDiskUsage(props.obj.mount_details)}
+      >
         <Show
           fallback={
             <Text
@@ -169,52 +170,39 @@ export const ListItem = (props: { obj: StoreObj; index: number }) => {
               w={cols[1].w}
               textAlign={cols[1].textAlign as any}
             >
-              {getFileSize(props.obj.size)}
+              {toReadableUsage(props.obj.mount_details!)}
             </Text>
           }
-          when={showDiskUsage(props.obj.mount_details)}
+          when={!getSettingBool("show_disk_usage_in_plain_text")}
         >
-          <Show
-            fallback={
-              <Text
-                class="size"
-                w={cols[1].w}
-                textAlign={cols[1].textAlign as any}
-              >
-                {toReadableUsage(props.obj.mount_details!)}
-              </Text>
-            }
-            when={!getSettingBool("show_disk_usage_in_plain_text")}
+          <Progress
+            w={cols[1].w}
+            class="disk-usage-percentage"
+            trackColor="$info3"
+            rounded="$full"
+            size="md"
+            value={usedPercentage(props.obj.mount_details!)}
           >
-            <Progress
-              w={cols[1].w}
-              class="disk-usage-percentage"
-              trackColor="$info3"
-              rounded="$full"
-              size="md"
-              value={usedPercentage(props.obj.mount_details!)}
-            >
-              <ProgressIndicator
-                color={
-                  nearlyFull(props.obj.mount_details!) ? "$danger6" : "$info6"
-                }
-                rounded="$md"
-              />
-              <ProgressLabel class="disk-usage-text">
-                {toReadableUsage(props.obj.mount_details!)}
-              </ProgressLabel>
-            </Progress>
-          </Show>
+            <ProgressIndicator
+              color={
+                nearlyFull(props.obj.mount_details!) ? "$danger6" : "$info6"
+              }
+              rounded="$md"
+            />
+            <ProgressLabel class="disk-usage-text">
+              {toReadableUsage(props.obj.mount_details!)}
+            </ProgressLabel>
+          </Progress>
         </Show>
-        <Text
-          class="modified"
-          display={{ "@initial": "none", "@md": "inline" }}
-          w={cols[2].w}
-          textAlign={cols[2].textAlign as any}
-        >
-          {formatDate(props.obj.modified)}
-        </Text>
-      </HStack>
-    </Motion.div>
+      </Show>
+      <Text
+        class="modified"
+        display={{ "@initial": "none", "@md": "inline" }}
+        w={cols[2].w}
+        textAlign={cols[2].textAlign as any}
+      >
+        {formatDate(props.obj.modified)}
+      </Text>
+    </HStack>
   )
 }

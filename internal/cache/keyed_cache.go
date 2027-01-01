@@ -6,9 +6,10 @@ import (
 )
 
 type KeyedCache[T any] struct {
-	entries map[string]*CacheEntry[T]
-	mu      sync.RWMutex
-	ttl     time.Duration
+	entries    map[string]*CacheEntry[T]
+	mu         sync.RWMutex
+	ttl        time.Duration
+	maxEntries int
 }
 
 func NewKeyedCache[T any](ttl time.Duration) *KeyedCache[T] {
@@ -16,8 +17,52 @@ func NewKeyedCache[T any](ttl time.Duration) *KeyedCache[T] {
 		entries: make(map[string]*CacheEntry[T]),
 		ttl:     ttl,
 	}
-	gcFuncs = append(gcFuncs, c.GC)
+	registerGC(c.GC)
 	return c
+}
+
+// SetMaxEntries sets an upper bound on cached entries and trims excess immediately.
+// Zero or negative disables the limit.
+func (c *KeyedCache[T]) SetMaxEntries(maxEntries int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.maxEntries = maxEntries
+	if maxEntries > 0 && len(c.entries) > maxEntries {
+		c.evictExpiredLocked()
+		for k := range c.entries {
+			if len(c.entries) <= maxEntries {
+				break
+			}
+			delete(c.entries, k)
+		}
+	}
+}
+
+func (c *KeyedCache[T]) evictExpiredLocked() {
+	for key, entry := range c.entries {
+		if entry.Expired() {
+			delete(c.entries, key)
+		}
+	}
+}
+
+func (c *KeyedCache[T]) ensureCapacityLocked(key string) {
+	if c.maxEntries <= 0 {
+		return
+	}
+	if _, exists := c.entries[key]; exists {
+		return
+	}
+	if len(c.entries) < c.maxEntries {
+		return
+	}
+	c.evictExpiredLocked()
+	for len(c.entries) >= c.maxEntries {
+		for k := range c.entries {
+			delete(c.entries, k)
+			break
+		}
+	}
 }
 
 func (c *KeyedCache[T]) Set(key string, value T) {
@@ -32,6 +77,7 @@ func (c *KeyedCache[T]) SetWithExpirable(key string, value T, exp Expirable) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	c.ensureCapacityLocked(key)
 	c.entries[key] = &CacheEntry[T]{
 		data:      value,
 		Expirable: exp,
@@ -89,13 +135,5 @@ func (c *KeyedCache[T]) Clear() {
 func (c *KeyedCache[T]) GC() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	expiredKeys := make([]string, 0, len(c.entries))
-	for key, entry := range c.entries {
-		if entry.Expired() {
-			expiredKeys = append(expiredKeys, key)
-		}
-	}
-	for _, key := range expiredKeys {
-		delete(c.entries, key)
-	}
+	c.evictExpiredLocked()
 }

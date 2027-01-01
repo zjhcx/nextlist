@@ -97,17 +97,21 @@
   border-radius: 24px;
 }
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  #root .header,
-  #root .obj-box,
-  #root .nav,
-  .hope-modal__content,
-  .hope-drawer__content,
-  .hope-menu__content,
-  .hope-select__content,
-  .manage-layout .manage-header,
-  .manage-layout .manage-sidebar {
+  :root[data-glass-blur="on"] #root .header,
+  :root[data-glass-blur="on"] #root .obj-box,
+  :root[data-glass-blur="on"] #root .nav,
+  :root[data-glass-blur="on"] .hope-modal__content,
+  :root[data-glass-blur="on"] .hope-drawer__content,
+  :root[data-glass-blur="on"] .hope-menu__content,
+  :root[data-glass-blur="on"] .hope-select__content,
+  :root[data-glass-blur="on"] .manage-layout .manage-header,
+  :root[data-glass-blur="on"] .manage-layout .manage-sidebar {
     -webkit-backdrop-filter: blur(var(--glass-blur));
     backdrop-filter: blur(var(--glass-blur));
+  }
+  .glass-overlay-blur {
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
   }
 }
 #root .header {
@@ -291,6 +295,10 @@ body .solid-contextmenu__submenu--is-open {
     --component-opacity: 100% !important;
     --glass-blur: 0px !important;
   }
+  .glass-overlay-blur {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }
 @media (hover: hover) {
   #root .list > :not(.title):hover {
@@ -339,11 +347,13 @@ body .solid-contextmenu__submenu--is-open {
   border: 1px solid var(--glass-border);
   border-radius: 24px;
   box-shadow: var(--glass-shadow);
-  backdrop-filter: blur(var(--glass-blur));
-  -webkit-backdrop-filter: blur(var(--glass-blur));
   padding: 32px;
   gap: 18px;
   max-width: 420px;
+}
+:root[data-glass-blur="on"] #root .login-card {
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
 }
 .login-card .hope-heading {
   line-height: 1.4;
@@ -351,6 +361,21 @@ body .solid-contextmenu__submenu--is-open {
 }
 .login-card .hope-input {
   min-height: 46px;
+}
+#root .list .list-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+  contain: layout style;
+}
+#root .grid-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--grid-item-intrinsic-height, 124px);
+  contain: layout style;
+}
+#root .image-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--image-item-intrinsic-height, 166px);
+  contain: layout style;
 }
 @media (hover: hover) {
   .hope-button:not(:disabled),
@@ -374,7 +399,11 @@ body .solid-contextmenu__submenu--is-open {
 @media (prefers-reduced-motion: reduce) {
   .hope-button,
   .hope-icon-button,
-  #root .list > :not(.title) {
+  #root .list > :not(.title),
+  .list-item,
+  .grid-item,
+  .image-item {
     transition: none !important;
+    transform: none !important;
   }
 }

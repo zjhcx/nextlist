@@ -10,6 +10,7 @@ export const ImageWithError = <C extends ElementType = "img">(
   return (
     <Show when={!err()} fallback={props.fallbackErr}>
       <Image
+        loading="lazy"
         decoding="async"
         {...props}
         onError={() => {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/mem"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/http_range"
@@ -27,12 +28,13 @@ func (r *countingReaderAt) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func TestRangeReader(t *testing.T) {
-	if err := mem.MemoryGrowCheck(windowSize); err != nil {
+	winSize := currentStreamWindowSize()
+	if err := mem.MemoryGrowCheck(uint64(winSize)); err != nil {
 		t.Skip(err)
 	}
 
 	t.Run("PrefetchesWindows", func(t *testing.T) {
-		data := bytes.Repeat([]byte("range data"), windowSize)
+		data := bytes.Repeat([]byte("range data"), winSize)
 		src := &countingReaderAt{Reader: bytes.NewReader(data)}
 		rc, err := NewBufferedRangeReader(src, int64(len(data))).RangeRead(context.Background(), http_range.Range{Length: -1})
 		if err != nil {
@@ -54,25 +56,25 @@ func TestRangeReader(t *testing.T) {
 		bufferedCalls := src.calls
 		src.calls = 0
 		read(io.NewSectionReader(src, 0, int64(len(data))))
-		if bufferedCalls != len(data)/windowSize || src.calls != len(data)/(4<<10) {
+		if bufferedCalls != len(data)/winSize || src.calls != len(data)/(4<<10) {
 			t.Fatalf("upstream calls: buffered=%d, unbuffered=%d", bufferedCalls, src.calls)
 		}
-		t.Logf("upstream calls: %d -> %d (256x fewer)", src.calls, bufferedCalls)
+		t.Logf("upstream calls: %d -> %d (window=%d)", src.calls, bufferedCalls, winSize)
 	})
 
 	t.Run("LimitsAbandonedPrefetch", func(t *testing.T) {
 		const requests = 4
-		const speed = 8 * windowSize // bytes per second; allow one window of burst.
+		speed := 8 * winSize // bytes per second; allow one window of burst.
 		previous := ServerDownloadLimit
 		t.Cleanup(func() { ServerDownloadLimit = previous })
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		data := bytes.Repeat([]byte{42}, 8*windowSize)
+		data := bytes.Repeat([]byte{42}, 8*winSize)
 		src := &countingReaderAt{Reader: bytes.NewReader(data)}
 		ranges := NewBufferedRangeReader(src, int64(len(data)))
 		start := time.Now()
-		ServerDownloadLimit = rate.NewLimiter(rate.Limit(speed), windowSize)
+		ServerDownloadLimit = rate.NewLimiter(rate.Limit(speed), winSize)
 		for range requests {
 			rc, err := ranges.RangeRead(ctx, http_range.Range{Length: -1})
 			if err != nil {
@@ -89,19 +91,19 @@ func TestRangeReader(t *testing.T) {
 			}
 		}
 		elapsed := time.Since(start)
-		if src.bytes != requests*windowSize {
-			t.Fatalf("upstream bytes = %d, want %d", src.bytes, requests*windowSize)
+		if src.bytes != requests*winSize {
+			t.Fatalf("upstream bytes = %d, want %d", src.bytes, requests*winSize)
 		}
-		minimum := time.Duration(src.bytes-windowSize) * time.Second / speed
+		minimum := time.Duration(src.bytes-winSize) * time.Second / time.Duration(speed)
 		if elapsed < minimum {
 			t.Fatalf("fetched %d bytes in %s, want at least %s at %d bytes/s with %d burst",
-				src.bytes, elapsed, minimum, speed, windowSize)
+				src.bytes, elapsed, minimum, speed, winSize)
 		}
 	})
 
 	t.Run("RandomReadReleasesWindows", func(t *testing.T) {
-		const size, off = 6 * windowSize, 5 * windowSize
-		data := bytes.Repeat([]byte{42}, size)
+		size, off := int64(6*winSize), int64(5*winSize)
+		data := bytes.Repeat([]byte{42}, int(size))
 		buffered := NewBufferedRangeReader(bytes.NewReader(data), size)
 		var readers []*bufferedRangeReader
 		rr := RangeReaderFunc(func(ctx context.Context, r http_range.Range) (io.ReadCloser, error) {
@@ -149,6 +151,18 @@ func TestRangeReader(t *testing.T) {
 			if r.buffer != nil {
 				t.Fatal("closed reader still retains its window")
 			}
+		}
+	})
+
+	t.Run("AdaptsBufferToRangeAndProfile", func(t *testing.T) {
+		low := conf.ComputeRuntimeProfile(128<<20, 128<<20, 64<<20, 1, 4096, 64)
+		high := conf.ComputeRuntimeProfile(8<<30, 8<<30, 6<<30, 4, 4096, 64)
+		if !(low.StreamWindowSize < high.StreamWindowSize) {
+			t.Fatalf("expected low-memory stream window (%d) < high-memory (%d)", low.StreamWindowSize, high.StreamWindowSize)
+		}
+		tinyBuf := selectStreamBufferSize(12*1024, high)
+		if tinyBuf != 16*1024 {
+			t.Fatalf("12KiB range buffer = %d, want 16384", tinyBuf)
 		}
 	})
 }

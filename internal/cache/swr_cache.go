@@ -2,11 +2,13 @@ package cache
 
 import (
 	"context"
+	"math/bits"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/pkg/singleflight"
 )
 
@@ -41,7 +43,8 @@ type TTLPolicy struct {
 	RefreshTimeout time.Duration
 }
 
-// DefaultTTLPolicy returns conservative defaults tailored per operation type.
+// DefaultTTLPolicy returns conservative defaults tailored per operation type,
+// scaling loader concurrency from the active runtime profile.
 func DefaultTTLPolicy() TTLPolicy {
 	return TTLPolicy{
 		ListTTL:        5 * time.Minute,
@@ -51,7 +54,7 @@ func DefaultTTLPolicy() TTLPolicy {
 		LinkTTL:        30 * time.Minute,
 		LinkStaleTTL:   5 * time.Minute,
 		DeleteTTL:      60 * time.Second,
-		MaxConcurrency: 16,
+		MaxConcurrency: conf.ActiveRuntimeProfile().CacheConcurrency,
 		RefreshTimeout: 30 * time.Second,
 	}
 }
@@ -68,6 +71,8 @@ type SWROptions struct {
 	MaxConcurrency int
 	// RefreshTimeout bounds each background refresh context. Zero defaults to 30s.
 	RefreshTimeout time.Duration
+	// MaxEntries caps the number of cached entries. Zero or negative means unlimited.
+	MaxEntries int
 	// OnRefreshError is called when a background async refresh fails.
 	OnRefreshError func(key string, err error)
 }
@@ -107,6 +112,7 @@ type SWRCache[T any] struct {
 	ttl            time.Duration
 	staleTTL       time.Duration
 	refreshTimeout time.Duration
+	maxEntries     int
 	sem            chan struct{}
 	onRefreshError func(key string, err error)
 
@@ -142,12 +148,84 @@ func NewSWRCache[T any](opts SWROptions) *SWRCache[T] {
 		ttl:            opts.TTL,
 		staleTTL:       opts.StaleTTL,
 		refreshTimeout: refreshTimeout,
+		maxEntries:     opts.MaxEntries,
 		sem:            sem,
 		onRefreshError: opts.OnRefreshError,
 		now:            time.Now,
 	}
-	gcFuncs = append(gcFuncs, c.GC)
+	registerGC(c.GC)
 	return c
+}
+
+// SetMaxEntries sets an upper bound on cached entries and trims excess immediately.
+// Zero or negative disables the limit.
+func (c *SWRCache[T]) SetMaxEntries(maxEntries int) {
+	now := c.now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.maxEntries = maxEntries
+	if maxEntries <= 0 || len(c.entries) <= maxEntries {
+		return
+	}
+	c.evictExpiredLocked(now)
+	for len(c.entries) > maxEntries {
+		c.evictOneSampledLocked()
+	}
+}
+
+func (c *SWRCache[T]) evictExpiredLocked(now time.Time) {
+	for k, entry := range c.entries {
+		if !now.Before(entry.staleUntil) {
+			delete(c.entries, k)
+			if _, active := c.refreshing.Load(k); !active {
+				delete(c.keyGen, k)
+			}
+		}
+	}
+}
+
+func (c *SWRCache[T]) evictOneSampledLocked() {
+	var (
+		victimKey   string
+		victimStale time.Time
+		sampled     int
+		sampleLimit = max(4, bits.Len(uint(len(c.entries)))*2)
+	)
+	for k, entry := range c.entries {
+		if sampled == 0 || entry.staleUntil.Before(victimStale) {
+			victimKey = k
+			victimStale = entry.staleUntil
+		}
+		sampled++
+		if sampled >= sampleLimit {
+			break
+		}
+	}
+	if sampled == 0 {
+		return
+	}
+	delete(c.entries, victimKey)
+	if _, active := c.refreshing.Load(victimKey); active {
+		c.bumpGenLocked(victimKey)
+	} else {
+		delete(c.keyGen, victimKey)
+	}
+}
+
+func (c *SWRCache[T]) evictLocked(key string, now time.Time) {
+	if c.maxEntries <= 0 {
+		return
+	}
+	if _, exists := c.entries[key]; exists {
+		return
+	}
+	if len(c.entries) < c.maxEntries {
+		return
+	}
+	c.evictExpiredLocked(now)
+	for len(c.entries) >= c.maxEntries {
+		c.evictOneSampledLocked()
+	}
 }
 
 // Set stores value using the cache's default TTL and StaleTTL.
@@ -168,6 +246,7 @@ func (c *SWRCache[T]) SetWithTTL(key string, value T, ttl, staleTTL time.Duratio
 	now := c.now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.evictLocked(key, now)
 	gen := c.currentGenLocked(key)
 	c.entries[key] = &swrEntry[T]{
 		data:       value,
@@ -191,6 +270,7 @@ func (c *SWRCache[T]) setIfGen(key string, value T, ttl, staleTTL time.Duration,
 		// Key was invalidated or cleared while the load was in flight.
 		return false
 	}
+	c.evictLocked(key, now)
 	c.entries[key] = &swrEntry[T]{
 		data:       value,
 		freshUntil: now.Add(ttl),

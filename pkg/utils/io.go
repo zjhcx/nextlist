@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -297,16 +298,38 @@ func Max[T Ordered](a, b T) T {
 	return a
 }
 
+var ioBufferSize atomic.Int64
+
+func currentIoBufferSize() int {
+	if n := int(ioBufferSize.Load()); n > 0 {
+		return n
+	}
+	return max(4096, os.Getpagesize()) * 16
+}
+
+// SetIoBufferSize updates the target buffer size allocated by IoBuffPool.
+func SetIoBufferSize(size int) {
+	if size > 0 {
+		ioBufferSize.Store(int64(size))
+	}
+}
+
 var IoBuffPool = &sync.Pool{
 	New: func() interface{} {
-		return make([]byte, 32*1024*2) // Two times of size in io package
+		buf := make([]byte, currentIoBufferSize())
+		return &buf
 	},
 }
 
 func CopyWithBuffer(dst io.Writer, src io.Reader) (written int64, err error) {
-	buff := IoBuffPool.Get().([]byte)
+	buff := IoBuffPool.Get().(*[]byte)
+	target := currentIoBufferSize()
+	if len(*buff) < target {
+		b := make([]byte, target)
+		buff = &b
+	}
 	defer IoBuffPool.Put(buff)
-	return io.CopyBuffer(dst, src, buff)
+	return io.CopyBuffer(dst, src, *buff)
 }
 
 func CopyWithBufferN(dst io.Writer, src io.Reader, n int64) (written int64, err error) {

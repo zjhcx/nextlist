@@ -1,5 +1,5 @@
 import { Checkbox, hope } from "@hope-ui/solid"
-import { createEffect, onCleanup } from "solid-js"
+import { batch, createEffect, onCleanup } from "solid-js"
 import { useContextMenu } from "solid-contextmenu"
 import SelectionArea from "@viselect/vanilla"
 import {
@@ -32,9 +32,12 @@ export function useSelectWithMouse() {
 
   const restoreSelectionCache = () => {
     if (selectedCache === null) return false
-    for (let i = 0; i < objStore.objs.length; ++i) {
-      selectIndex(i, selectedCache.indexOf(objStore.objs[i]) >= 0)
-    }
+    const selectedSet = new Set(selectedCache)
+    batch(() => {
+      for (let i = 0; i < objStore.objs.length; ++i) {
+        selectIndex(i, selectedSet.has(objStore.objs[i]))
+      }
+    })
     return true
   }
 
@@ -80,12 +83,14 @@ export function useSelectWithMouse() {
             changed: { added, removed },
           },
         }) => {
-          for (const el of added) {
-            selectIndex(Number(el.getAttribute("data-index")), true)
-          }
-          for (const el of removed) {
-            selectIndex(Number(el.getAttribute("data-index")), false)
-          }
+          batch(() => {
+            for (const el of added) {
+              selectIndex(Number(el.getAttribute("data-index")), true)
+            }
+            for (const el of removed) {
+              selectIndex(Number(el.getAttribute("data-index")), false)
+            }
+          })
         },
       )
       onCleanup(() => selection.destroy())
