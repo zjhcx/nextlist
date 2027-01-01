@@ -5,12 +5,15 @@ import (
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/thunder_browser"
+	"github.com/OpenListTeam/OpenList/v4/internal/cache"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/pkg/singleflight"
-	"github.com/OpenListTeam/go-cache"
 )
 
-var taskCache = cache.NewMemCache(cache.WithShards[[]thunder_browser.OfflineTask](16))
+var taskCache = cache.NewMemCache(
+	cache.WithShards[[]thunder_browser.OfflineTask](4),
+	cache.WithMaxEntries[[]thunder_browser.OfflineTask](256),
+)
 var taskG singleflight.Group[[]thunder_browser.OfflineTask]
 
 func (t *ThunderBrowser) GetTasks(thunderDriver *thunder_browser.ThunderBrowser) ([]thunder_browser.OfflineTask, error) {

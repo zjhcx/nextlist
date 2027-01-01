@@ -3,11 +3,15 @@ package hybrid_cache
 import (
 	"fmt"
 	"io"
+
+	"github.com/OpenListTeam/OpenList/v4/internal/mem"
 )
 
 type BufferStore struct {
-	blocks [][]byte
-	size   int64
+	blocks    [][]byte
+	size      int64
+	reserved  int64
+	growCheck mem.GrowCheck
 }
 
 func (m *BufferStore) Size() int64 {
@@ -26,6 +30,7 @@ func (m *BufferStore) Close() error {
 		m.blocks = m.blocks[:0]
 		m.size = 0
 	}
+	m.reserved = 0
 	return nil
 }
 
@@ -82,6 +87,14 @@ func (m *BufferStore) WriteAt(p []byte, off int64) (int, error) {
 func (m *BufferStore) GrowTo(size int64) (err error) {
 	if size <= m.size {
 		return nil
+	}
+	if m.growCheck != nil {
+		alreadyChecked := max(m.size, m.reserved)
+		if size > alreadyChecked {
+			if err := m.growCheck(uint64(size - alreadyChecked)); err != nil {
+				return err
+			}
+		}
 	}
 	defer func() {
 		if r := recover(); r != nil {

@@ -12,6 +12,8 @@ var db *gorm.DB
 
 func Init(d *gorm.DB) {
 	db = d
+	resetUserSessionCache()
+	resetDownloadStatsCache()
 	if err := migrateWebDAVProperties(); err != nil {
 		log.Fatalf("failed migrate webdav_properties: %s", err.Error())
 	}

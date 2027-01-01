@@ -144,5 +144,9 @@ func DeleteSetting(ctx context.Context, c *app.RequestContext) {
 }
 
 func PublicSettings(ctx context.Context, c *app.RequestContext) {
+	if raw, ok := op.GetPublicSettingsJSON(); ok {
+		c.Data(200, "application/json; charset=utf-8", raw)
+		return
+	}
 	common.SuccessResp(c, op.GetPublicSettingsMap())
 }

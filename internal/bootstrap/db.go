@@ -197,6 +197,17 @@ func InitDB() {
 		if err := configureSQLiteDB(dB, sqliteDSN); err != nil {
 			log.WithError(err).Warn("failed to apply SQLite tuning")
 		}
+	} else if sqlDB, err := dB.DB(); err == nil {
+		p := conf.ActiveRuntimeProfile()
+		if p.DBMaxOpenConns > 0 {
+			sqlDB.SetMaxOpenConns(p.DBMaxOpenConns)
+		}
+		if p.DBMaxIdleConns > 0 {
+			sqlDB.SetMaxIdleConns(p.DBMaxIdleConns)
+		}
+		if p.IdleResourceTTL > 0 {
+			sqlDB.SetConnMaxIdleTime(p.IdleResourceTTL)
+		}
 	}
 	db.Init(dB)
 }

@@ -98,30 +98,63 @@ type swrEntry[T any] struct {
 	gen        uint64
 }
 
-// SWRCache is a generic in-memory cache implementing:
-//   - Fresh TTL + Stale-While-Revalidate (SWR) with async background refresh
-//   - Singleflight deduplication for both foreground misses and background refreshes
-//   - Bounded concurrency semaphore (non-blocking for background refreshes)
-//   - Generation tracking to prevent in-flight refreshes from resurrecting deleted keys
-type SWRCache[T any] struct {
+type swrShard[T any] struct {
 	mu      sync.RWMutex
 	entries map[string]*swrEntry[T]
 	keyGen  map[string]uint64
 	baseGen uint64
+	peak    int
+	genPeak int
+
+	// Pad/keep hot per-shard counters local to avoid cross-core cache-line ping-pong.
+	hits      atomic.Int64
+	staleHits atomic.Int64
+	misses    atomic.Int64
+	_         [32]byte
+}
+
+func (s *swrShard[T]) currentGenLocked(key string) uint64 {
+	if s.keyGen != nil {
+		if g, ok := s.keyGen[key]; ok {
+			return g
+		}
+	}
+	return s.baseGen
+}
+
+func (s *swrShard[T]) bumpGenLocked(key string) {
+	s.baseGen++
+	if s.keyGen == nil {
+		s.keyGen = make(map[string]uint64)
+	}
+	s.keyGen[key] = s.baseGen
+	if len(s.keyGen) > s.genPeak {
+		s.genPeak = len(s.keyGen)
+	}
+}
+
+// SWRCache is a sharded generic in-memory cache implementing:
+//   - Fresh TTL + Stale-While-Revalidate (SWR) with async background refresh
+//   - Singleflight deduplication for both foreground misses and background refreshes
+//   - Bounded concurrency semaphore (non-blocking for background refreshes)
+//   - Generation tracking to prevent in-flight refreshes from resurrecting deleted keys
+//   - Lazy map allocation and post-burst idle map compaction
+type SWRCache[T any] struct {
+	shards    []swrShard[T]
+	shardMask uint64
 
 	ttl            time.Duration
 	staleTTL       time.Duration
 	refreshTimeout time.Duration
-	maxEntries     int
+	maxEntries     atomic.Int64
+	totalEntries   atomic.Int64
+	evictCursor    atomic.Uint64
 	sem            chan struct{}
 	onRefreshError func(key string, err error)
 
 	group      singleflight.Group[T]
 	refreshing sync.Map // map[string]struct{}
 
-	hits               atomic.Int64
-	staleHits          atomic.Int64
-	misses             atomic.Int64
 	notModifiedHits    atomic.Int64
 	singleflightShared atomic.Int64
 	bgRefreshes        atomic.Int64
@@ -131,8 +164,8 @@ type SWRCache[T any] struct {
 	now func() time.Time
 }
 
-// NewSWRCache constructs a new SWRCache and registers its GC function with the
-// package-level GC loop.
+// NewSWRCache constructs a new sharded SWRCache and registers it with the
+// idle-aware adaptive GC loop.
 func NewSWRCache[T any](opts SWROptions) *SWRCache[T] {
 	refreshTimeout := opts.RefreshTimeout
 	if refreshTimeout <= 0 {
@@ -142,56 +175,62 @@ func NewSWRCache[T any](opts SWROptions) *SWRCache[T] {
 	if opts.MaxConcurrency > 0 {
 		sem = make(chan struct{}, opts.MaxConcurrency)
 	}
+	n := defaultCacheShards()
 	c := &SWRCache[T]{
-		entries:        make(map[string]*swrEntry[T]),
-		keyGen:         make(map[string]uint64),
+		shards:         make([]swrShard[T], n),
+		shardMask:      uint64(n - 1),
 		ttl:            opts.TTL,
 		staleTTL:       opts.StaleTTL,
 		refreshTimeout: refreshTimeout,
-		maxEntries:     opts.MaxEntries,
 		sem:            sem,
 		onRefreshError: opts.OnRefreshError,
 		now:            time.Now,
 	}
-	registerGC(c.GC)
+	if opts.MaxEntries > 0 {
+		c.maxEntries.Store(int64(opts.MaxEntries))
+	}
+	registerManagedGC(c.gcManaged, c.Len)
 	return c
+}
+
+func (c *SWRCache[T]) shardFor(key string) *swrShard[T] {
+	return &c.shards[hashKey(key)&c.shardMask]
+}
+
+// Len returns the approximate live entry count in O(1) without locking.
+func (c *SWRCache[T]) Len() int {
+	n := int(c.totalEntries.Load())
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+// IsEmpty reports whether the cache currently contains zero entries in O(1).
+func (c *SWRCache[T]) IsEmpty() bool {
+	return c.totalEntries.Load() <= 0
 }
 
 // SetMaxEntries sets an upper bound on cached entries and trims excess immediately.
 // Zero or negative disables the limit.
 func (c *SWRCache[T]) SetMaxEntries(maxEntries int) {
-	now := c.now()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.maxEntries = maxEntries
-	if maxEntries <= 0 || len(c.entries) <= maxEntries {
-		return
-	}
-	c.evictExpiredLocked(now)
-	for len(c.entries) > maxEntries {
-		c.evictOneSampledLocked()
+	c.maxEntries.Store(int64(maxEntries))
+	if maxEntries > 0 && c.totalEntries.Load() > int64(maxEntries) {
+		c.enforceLimit(int64(maxEntries), c.now())
 	}
 }
 
-func (c *SWRCache[T]) evictExpiredLocked(now time.Time) {
-	for k, entry := range c.entries {
-		if !now.Before(entry.staleUntil) {
-			delete(c.entries, k)
-			if _, active := c.refreshing.Load(k); !active {
-				delete(c.keyGen, k)
-			}
-		}
+func (c *SWRCache[T]) evictOneSampledLocked(s *swrShard[T]) bool {
+	if len(s.entries) == 0 {
+		return false
 	}
-}
-
-func (c *SWRCache[T]) evictOneSampledLocked() {
 	var (
 		victimKey   string
 		victimStale time.Time
 		sampled     int
-		sampleLimit = max(4, bits.Len(uint(len(c.entries)))*2)
+		sampleLimit = max(4, bits.Len(uint(len(s.entries)))*2)
 	)
-	for k, entry := range c.entries {
+	for k, entry := range s.entries {
 		if sampled == 0 || entry.staleUntil.Before(victimStale) {
 			victimKey = k
 			victimStale = entry.staleUntil
@@ -202,29 +241,66 @@ func (c *SWRCache[T]) evictOneSampledLocked() {
 		}
 	}
 	if sampled == 0 {
-		return
+		return false
 	}
-	delete(c.entries, victimKey)
+	delete(s.entries, victimKey)
 	if _, active := c.refreshing.Load(victimKey); active {
-		c.bumpGenLocked(victimKey)
-	} else {
-		delete(c.keyGen, victimKey)
+		s.bumpGenLocked(victimKey)
+	} else if s.keyGen != nil {
+		delete(s.keyGen, victimKey)
 	}
+	if len(s.entries) == 0 {
+		s.entries = nil
+		s.peak = 0
+	}
+	c.totalEntries.Add(-1)
+	return true
 }
 
-func (c *SWRCache[T]) evictLocked(key string, now time.Time) {
-	if c.maxEntries <= 0 {
+func (c *SWRCache[T]) enforceLimit(limit int64, now time.Time) {
+	if limit <= 0 || c.totalEntries.Load() <= limit {
 		return
 	}
-	if _, exists := c.entries[key]; exists {
-		return
+	nShards := uint64(len(c.shards))
+	start := c.evictCursor.Add(1)
+	// Pass 1: evict expired entries first across shards before evicting live entries.
+	for i := range nShards {
+		s := &c.shards[(start+i)&c.shardMask]
+		s.mu.Lock()
+		removed := 0
+		for k, entry := range s.entries {
+			if !now.Before(entry.staleUntil) {
+				delete(s.entries, k)
+				removed++
+				if _, active := c.refreshing.Load(k); !active && s.keyGen != nil {
+					delete(s.keyGen, k)
+				}
+			}
+		}
+		if removed > 0 {
+			s.entries, s.peak = compactStringMap(s.entries, s.peak)
+			c.totalEntries.Add(-int64(removed))
+		}
+		s.mu.Unlock()
 	}
-	if len(c.entries) < c.maxEntries {
-		return
-	}
-	c.evictExpiredLocked(now)
-	for len(c.entries) >= c.maxEntries {
-		c.evictOneSampledLocked()
+
+	// Pass 2: sampled earliest-stale eviction round-robin across shards.
+	for c.totalEntries.Load() > limit {
+		evictedAny := false
+		for i := range nShards {
+			if c.totalEntries.Load() <= limit {
+				return
+			}
+			s := &c.shards[(start+i)&c.shardMask]
+			s.mu.Lock()
+			if c.evictOneSampledLocked(s) {
+				evictedAny = true
+			}
+			s.mu.Unlock()
+		}
+		if !evictedAny {
+			break
+		}
 	}
 }
 
@@ -236,93 +312,7 @@ func (c *SWRCache[T]) Set(key string, value T) {
 // SetWithTTL stores value with explicit fresh and stale durations.
 // If ttl <= 0, the entry is not cached (and any existing entry is deleted).
 func (c *SWRCache[T]) SetWithTTL(key string, value T, ttl, staleTTL time.Duration) {
-	if ttl <= 0 {
-		c.Delete(key)
-		return
-	}
-	if staleTTL < 0 {
-		staleTTL = 0
-	}
-	now := c.now()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.evictLocked(key, now)
-	gen := c.currentGenLocked(key)
-	c.entries[key] = &swrEntry[T]{
-		data:       value,
-		freshUntil: now.Add(ttl),
-		staleUntil: now.Add(ttl + staleTTL),
-		gen:        gen,
-	}
-}
-
-func (c *SWRCache[T]) setIfGen(key string, value T, ttl, staleTTL time.Duration, expectedGen uint64) bool {
-	if ttl <= 0 {
-		return false
-	}
-	if staleTTL < 0 {
-		staleTTL = 0
-	}
-	now := c.now()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.currentGenLocked(key) != expectedGen {
-		// Key was invalidated or cleared while the load was in flight.
-		return false
-	}
-	c.evictLocked(key, now)
-	c.entries[key] = &swrEntry[T]{
-		data:       value,
-		freshUntil: now.Add(ttl),
-		staleUntil: now.Add(ttl + staleTTL),
-		gen:        expectedGen,
-	}
-	return true
-}
-
-func (c *SWRCache[T]) currentGenLocked(key string) uint64 {
-	if g, ok := c.keyGen[key]; ok {
-		return g
-	}
-	return c.baseGen
-}
-
-func (c *SWRCache[T]) bumpGenLocked(key string) {
-	c.baseGen++
-	c.keyGen[key] = c.baseGen
-}
-
-// LookupState describes the freshness state of a cache entry.
-type LookupState uint8
-
-const (
-	CacheMiss LookupState = iota
-	CacheFresh
-	CacheStale
-)
-
-// GetState inspects the cache for key and returns its value and freshness state.
-// Entries past staleUntil are lazily evicted.
-func (c *SWRCache[T]) GetState(key string) (T, LookupState) {
-	now := c.now()
-	c.mu.RLock()
-	entry, exists := c.entries[key]
-	c.mu.RUnlock()
-	if !exists {
-		return *new(T), CacheMiss
-	}
-	if now.Before(entry.freshUntil) {
-		return entry.data, CacheFresh
-	}
-	if now.Before(entry.staleUntil) {
-		return entry.data, CacheStale
-	}
-	c.mu.Lock()
-	if c.entries[key] == entry {
-		delete(c.entries, key)
-	}
-	c.mu.Unlock()
-	return *new(T), CacheMiss
+	c.SetWithETag(key, value, "", ttl, staleTTL)
 }
 
 // SetWithETag stores value and its ETag with explicit fresh and stale durations.
@@ -336,26 +326,93 @@ func (c *SWRCache[T]) SetWithETag(key string, value T, etag string, ttl, staleTT
 		staleTTL = 0
 	}
 	now := c.now()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	gen := c.currentGenLocked(key)
-	c.entries[key] = &swrEntry[T]{
+	s := c.shardFor(key)
+	s.mu.Lock()
+	if s.entries == nil {
+		s.entries = make(map[string]*swrEntry[T])
+	}
+	_, existed := s.entries[key]
+	gen := s.currentGenLocked(key)
+	s.entries[key] = &swrEntry[T]{
 		data:       value,
 		etag:       etag,
 		freshUntil: now.Add(ttl),
 		staleUntil: now.Add(ttl + staleTTL),
 		gen:        gen,
 	}
+	if len(s.entries) > s.peak {
+		s.peak = len(s.entries)
+	}
+	if !existed {
+		c.totalEntries.Add(1)
+	}
+	s.mu.Unlock()
+
+	if limit := c.maxEntries.Load(); limit > 0 && c.totalEntries.Load() > limit {
+		c.enforceLimit(limit, now)
+	}
+	NotifyActivity()
 }
 
-// GetStateWithETag inspects the cache for key and returns its value, ETag, and freshness state.
-func (c *SWRCache[T]) GetStateWithETag(key string) (T, string, LookupState) {
+func (c *SWRCache[T]) setIfGen(key string, value T, ttl, staleTTL time.Duration, expectedGen uint64) bool {
+	if ttl <= 0 {
+		return false
+	}
+	if staleTTL < 0 {
+		staleTTL = 0
+	}
 	now := c.now()
-	c.mu.RLock()
-	entry, exists := c.entries[key]
-	c.mu.RUnlock()
+	s := c.shardFor(key)
+	s.mu.Lock()
+	if s.currentGenLocked(key) != expectedGen {
+		s.mu.Unlock()
+		return false
+	}
+	if s.entries == nil {
+		s.entries = make(map[string]*swrEntry[T])
+	}
+	_, existed := s.entries[key]
+	s.entries[key] = &swrEntry[T]{
+		data:       value,
+		freshUntil: now.Add(ttl),
+		staleUntil: now.Add(ttl + staleTTL),
+		gen:        expectedGen,
+	}
+	if len(s.entries) > s.peak {
+		s.peak = len(s.entries)
+	}
+	if !existed {
+		c.totalEntries.Add(1)
+	}
+	s.mu.Unlock()
+
+	if limit := c.maxEntries.Load(); limit > 0 && c.totalEntries.Load() > limit {
+		c.enforceLimit(limit, now)
+	}
+	NotifyActivity()
+	return true
+}
+
+// LookupState describes the freshness state of a cache entry.
+type LookupState uint8
+
+const (
+	CacheMiss LookupState = iota
+	CacheFresh
+	CacheStale
+)
+
+func (c *SWRCache[T]) getStateInternal(s *swrShard[T], key string) (T, string, LookupState) {
+	var zero T
+	if c.totalEntries.Load() <= 0 {
+		return zero, "", CacheMiss
+	}
+	now := c.now()
+	s.mu.RLock()
+	entry, exists := s.entries[key]
+	s.mu.RUnlock()
 	if !exists {
-		return *new(T), "", CacheMiss
+		return zero, "", CacheMiss
 	}
 	if now.Before(entry.freshUntil) {
 		return entry.data, entry.etag, CacheFresh
@@ -363,12 +420,29 @@ func (c *SWRCache[T]) GetStateWithETag(key string) (T, string, LookupState) {
 	if now.Before(entry.staleUntil) {
 		return entry.data, entry.etag, CacheStale
 	}
-	c.mu.Lock()
-	if c.entries[key] == entry {
-		delete(c.entries, key)
+	s.mu.Lock()
+	if s.entries[key] == entry {
+		delete(s.entries, key)
+		if len(s.entries) == 0 {
+			s.entries = nil
+			s.peak = 0
+		}
+		c.totalEntries.Add(-1)
 	}
-	c.mu.Unlock()
-	return *new(T), "", CacheMiss
+	s.mu.Unlock()
+	return zero, "", CacheMiss
+}
+
+// GetState inspects the cache for key and returns its value and freshness state.
+// Entries past staleUntil are lazily evicted.
+func (c *SWRCache[T]) GetState(key string) (T, LookupState) {
+	val, _, state := c.getStateInternal(c.shardFor(key), key)
+	return val, state
+}
+
+// GetStateWithETag inspects the cache for key and returns its value, ETag, and freshness state.
+func (c *SWRCache[T]) GetStateWithETag(key string) (T, string, LookupState) {
+	return c.getStateInternal(c.shardFor(key), key)
 }
 
 // GetETag returns the cached ETag and freshness state for key.
@@ -384,50 +458,56 @@ func (c *SWRCache[T]) RecordNotModified() {
 
 // Get returns a fresh entry only.
 func (c *SWRCache[T]) Get(key string) (T, bool) {
-	val, state := c.GetState(key)
+	var zero T
+	if c.totalEntries.Load() <= 0 {
+		return zero, false
+	}
+	s := c.shardFor(key)
+	val, _, state := c.getStateInternal(s, key)
 	if state == CacheFresh {
-		c.hits.Add(1)
+		s.hits.Add(1)
 		return val, true
 	}
-	return *new(T), false
+	return zero, false
 }
 
 // GetWithETag returns a fresh entry and its ETag.
 func (c *SWRCache[T]) GetWithETag(key string) (T, string, bool) {
-	val, etag, state := c.GetStateWithETag(key)
+	var zero T
+	if c.totalEntries.Load() <= 0 {
+		return zero, "", false
+	}
+	s := c.shardFor(key)
+	val, etag, state := c.getStateInternal(s, key)
 	if state == CacheFresh {
-		c.hits.Add(1)
+		s.hits.Add(1)
 		return val, etag, true
 	}
-	return *new(T), "", false
+	return zero, "", false
 }
 
-// GetOrLoad implements Singleflight + SWR + bounded concurrency:
-//   - Fresh hit: returns immediately.
-//   - Stale hit: returns stale value immediately and schedules at most one
-//     background async refresh (skipped if concurrency limit is saturated).
-//   - Miss: acquires a concurrency slot (respecting ctx) and runs a singleflight
-//     loader shared across concurrent callers for the same key.
+// GetOrLoad implements Singleflight + SWR + bounded concurrency.
 func (c *SWRCache[T]) GetOrLoad(
 	ctx context.Context,
 	key string,
 	loader func(ctx context.Context) (val T, ttl time.Duration, staleTTL time.Duration, err error),
 ) (T, error) {
-	val, state := c.GetState(key)
+	s := c.shardFor(key)
+	val, _, state := c.getStateInternal(s, key)
 	switch state {
 	case CacheFresh:
-		c.hits.Add(1)
+		s.hits.Add(1)
 		return val, nil
 	case CacheStale:
-		c.staleHits.Add(1)
-		c.triggerBackgroundRefresh(ctx, key, loader)
+		s.staleHits.Add(1)
+		c.triggerBackgroundRefresh(ctx, s, key, loader)
 		return val, nil
 	}
 
-	c.misses.Add(1)
-	c.mu.RLock()
-	gen := c.currentGenLocked(key)
-	c.mu.RUnlock()
+	s.misses.Add(1)
+	s.mu.RLock()
+	gen := s.currentGenLocked(key)
+	s.mu.RUnlock()
 
 	res, err, shared := c.group.Do(key, func() (T, error) {
 		if err := c.acquire(ctx); err != nil {
@@ -455,11 +535,11 @@ func (c *SWRCache[T]) GetOrLoad(
 
 func (c *SWRCache[T]) triggerBackgroundRefresh(
 	parentCtx context.Context,
+	s *swrShard[T],
 	key string,
 	loader func(ctx context.Context) (val T, ttl time.Duration, staleTTL time.Duration, err error),
 ) {
 	if _, loaded := c.refreshing.LoadOrStore(key, struct{}{}); loaded {
-		// Another background refresh for this key is already in progress.
 		return
 	}
 	if !c.tryAcquire() {
@@ -467,9 +547,9 @@ func (c *SWRCache[T]) triggerBackgroundRefresh(
 		c.bgSkipped.Add(1)
 		return
 	}
-	c.mu.RLock()
-	gen := c.currentGenLocked(key)
-	c.mu.RUnlock()
+	s.mu.RLock()
+	gen := s.currentGenLocked(key)
+	s.mu.RUnlock()
 	c.bgRefreshes.Add(1)
 
 	bgCtx := context.WithoutCancel(parentCtx)
@@ -503,7 +583,6 @@ func (c *SWRCache[T]) triggerBackgroundRefresh(
 	}()
 }
 
-// Acquire acquires a concurrency slot, waiting until available or ctx is done.
 func (c *SWRCache[T]) acquire(ctx context.Context) error {
 	if c.sem == nil {
 		return nil
@@ -516,7 +595,6 @@ func (c *SWRCache[T]) acquire(ctx context.Context) error {
 	}
 }
 
-// TryAcquire attempts to acquire a concurrency slot without blocking.
 func (c *SWRCache[T]) tryAcquire() bool {
 	if c.sem == nil {
 		return true
@@ -537,78 +615,165 @@ func (c *SWRCache[T]) release() {
 
 // Delete removes key and invalidates any in-flight refresh for it.
 func (c *SWRCache[T]) Delete(key string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.entries, key)
-	c.bumpGenLocked(key)
+	s := c.shardFor(key)
+	s.mu.Lock()
+	if _, ok := s.entries[key]; ok {
+		delete(s.entries, key)
+		if len(s.entries) == 0 {
+			s.entries = nil
+			s.peak = 0
+		}
+		c.totalEntries.Add(-1)
+	}
+	s.bumpGenLocked(key)
+	s.mu.Unlock()
+	NotifyActivity()
 }
 
 // DeletePrefix removes all keys matching prefix (exact match or prefix + "/").
 func (c *SWRCache[T]) DeletePrefix(prefix string) {
-	prefixSlash := strings.TrimSuffix(prefix, "/") + "/"
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for k := range c.entries {
-		if k == prefix || strings.HasPrefix(k, prefixSlash) {
-			delete(c.entries, k)
-			c.bumpGenLocked(k)
+	// Always invalidate exact key's shard generation even if not currently cached,
+	// so any in-flight load for exact prefix cannot resurrect it.
+	exactShard := c.shardFor(prefix)
+	exactShard.mu.Lock()
+	if _, ok := exactShard.entries[prefix]; ok {
+		delete(exactShard.entries, prefix)
+		if len(exactShard.entries) == 0 {
+			exactShard.entries = nil
+			exactShard.peak = 0
 		}
+		c.totalEntries.Add(-1)
 	}
+	exactShard.bumpGenLocked(prefix)
+	exactShard.mu.Unlock()
+
+	if c.totalEntries.Load() <= 0 {
+		NotifyActivity()
+		return
+	}
+	prefixSlash := strings.TrimSuffix(prefix, "/") + "/"
+	for i := range c.shards {
+		s := &c.shards[i]
+		s.mu.Lock()
+		if len(s.entries) == 0 {
+			s.mu.Unlock()
+			continue
+		}
+		removed := 0
+		for k := range s.entries {
+			if k == prefix || strings.HasPrefix(k, prefixSlash) {
+				delete(s.entries, k)
+				s.bumpGenLocked(k)
+				removed++
+			}
+		}
+		if removed > 0 {
+			if len(s.entries) == 0 {
+				s.entries = nil
+				s.peak = 0
+			}
+			c.totalEntries.Add(-int64(removed))
+		}
+		s.mu.Unlock()
+	}
+	NotifyActivity()
 }
 
 // Pop removes and returns a fresh or stale entry for key.
 func (c *SWRCache[T]) Pop(key string) (T, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	entry, exists := c.entries[key]
-	if !exists {
-		return *new(T), false
+	var zero T
+	if c.totalEntries.Load() <= 0 {
+		return zero, false
 	}
-	delete(c.entries, key)
-	c.bumpGenLocked(key)
+	s := c.shardFor(key)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, exists := s.entries[key]
+	if !exists {
+		return zero, false
+	}
+	delete(s.entries, key)
+	if len(s.entries) == 0 {
+		s.entries = nil
+		s.peak = 0
+	}
+	c.totalEntries.Add(-1)
+	s.bumpGenLocked(key)
 	return entry.data, true
 }
 
 // Clear removes all entries and bumps generation to invalidate in-flight refreshes.
 func (c *SWRCache[T]) Clear() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.entries = make(map[string]*swrEntry[T])
-	c.keyGen = make(map[string]uint64)
-	c.baseGen++
+	for i := range c.shards {
+		s := &c.shards[i]
+		s.mu.Lock()
+		s.entries = nil
+		s.keyGen = nil
+		s.peak = 0
+		s.genPeak = 0
+		s.baseGen++
+		s.mu.Unlock()
+	}
+	c.totalEntries.Store(0)
 }
 
-// GC removes all entries past their staleUntil timestamp and trims stale keyGen
-// entries that have no matching cached item.
+// GC removes all entries past their staleUntil timestamp and compacts maps.
 func (c *SWRCache[T]) GC() {
+	c.gcManaged()
+}
+
+func (c *SWRCache[T]) gcManaged() (live, evicted int) {
 	now := c.now()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for k, entry := range c.entries {
-		if !now.Before(entry.staleUntil) {
-			delete(c.entries, k)
+	for i := range c.shards {
+		s := &c.shards[i]
+		s.mu.Lock()
+		removed := 0
+		for k, entry := range s.entries {
+			if !now.Before(entry.staleUntil) {
+				delete(s.entries, k)
+				removed++
+			}
 		}
+		for k := range s.keyGen {
+			if _, exists := s.entries[k]; exists {
+				continue
+			}
+			if _, active := c.refreshing.Load(k); active {
+				continue
+			}
+			delete(s.keyGen, k)
+		}
+		s.entries, s.peak = compactStringMap(s.entries, s.peak)
+		s.keyGen, s.genPeak = compactStringMap(s.keyGen, s.genPeak)
+		shardLive := len(s.entries)
+		s.mu.Unlock()
+
+		if removed > 0 {
+			c.totalEntries.Add(-int64(removed))
+			evicted += removed
+		}
+		live += shardLive
 	}
-	for k := range c.keyGen {
-		if _, exists := c.entries[k]; exists {
-			continue
-		}
-		if _, active := c.refreshing.Load(k); active {
-			continue
-		}
-		delete(c.keyGen, k)
-	}
+	return live, evicted
 }
 
 // Stats returns a snapshot of cache counters.
 func (c *SWRCache[T]) Stats() SWRCacheStats {
-	c.mu.RLock()
-	entries := len(c.entries)
-	c.mu.RUnlock()
+	var hits, staleHits, misses int64
+	entries := 0
+	for i := range c.shards {
+		s := &c.shards[i]
+		hits += s.hits.Load()
+		staleHits += s.staleHits.Load()
+		misses += s.misses.Load()
+		s.mu.RLock()
+		entries += len(s.entries)
+		s.mu.RUnlock()
+	}
 	return SWRCacheStats{
-		Hits:               c.hits.Load(),
-		StaleHits:          c.staleHits.Load(),
-		Misses:             c.misses.Load(),
+		Hits:               hits,
+		StaleHits:          staleHits,
+		Misses:             misses,
 		NotModifiedHits:    c.notModifiedHits.Load(),
 		SingleflightShared: c.singleflightShared.Load(),
 		BgRefreshes:        c.bgRefreshes.Load(),

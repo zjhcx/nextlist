@@ -92,9 +92,19 @@ func newHertzEngine(opts ...hertzconfig.Option) *hertzserver.Hertz {
 	if !flags.Debug && !flags.Dev {
 		hlog.SetLevel(hlog.LevelError)
 	}
+	p := conf.ActiveRuntimeProfile()
 	baseOpts := []hertzconfig.Option{
 		hertzserver.WithStreamBody(true),
 		hertzserver.WithDisablePrintRoute(true),
+	}
+	if p.HertzMaxKeepBodySize > 0 {
+		baseOpts = append(baseOpts, hertzserver.WithMaxKeepBodySize(p.HertzMaxKeepBodySize))
+	}
+	if p.HertzReadBufferSize > 0 {
+		baseOpts = append(baseOpts, hertzserver.WithReadBufferSize(p.HertzReadBufferSize))
+	}
+	if p.IdleResourceTTL > 0 {
+		baseOpts = append(baseOpts, hertzserver.WithKeepAliveTimeout(p.IdleResourceTTL))
 	}
 	baseOpts = append(baseOpts, opts...)
 	h := hertzserver.New(baseOpts...)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync/atomic"
+	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/pkg/singleflight"
@@ -12,32 +13,85 @@ import (
 
 var ErrNotEnoughMemory = errors.New("not enough memory")
 
+const (
+	memWindowTTL        = 250 * time.Millisecond
+	memExhaustedRetryNS = int64(25 * time.Millisecond)
+)
+
+type memBudgetWindow struct {
+	avail          atomic.Uint64
+	effectiveTotal uint64
+	probedAtNano   int64
+	expiresAtNano  int64
+}
+
+var (
+	activeMemWindow atomic.Pointer[memBudgetWindow]
+	memProbeGroup   singleflight.Group[*memBudgetWindow]
+)
+
+func tryReserveFromWindow(w *memBudgetWindow, growSize, minFree, curEffective uint64, nowNano int64) (reserved bool, windowValid bool) {
+	if w == nil || w.effectiveTotal != curEffective || nowNano >= w.expiresAtNano {
+		return false, false
+	}
+	for {
+		available := w.avail.Load()
+		if available < growSize || available-growSize < minFree {
+			if nowNano-w.probedAtNano >= memExhaustedRetryNS {
+				return false, false
+			}
+			return false, true
+		}
+		if w.avail.CompareAndSwap(available, available-growSize) {
+			return true, true
+		}
+	}
+}
+
 func MemoryGrowCheck(growSize uint64) error {
-	if conf.MinFreeMemory == 0 {
+	minFree := conf.MinFreeMemory
+	if minFree == 0 {
 		return ErrNotEnoughMemory
 	}
-	r, err, _ := singleflight.AnyGroup.Do("MemoryGrowCheck", func() (any, error) {
-		avail := conf.DetectRuntimeProfile().AvailableMemory
-		if avail < conf.MinFreeMemory {
+	curEffective := conf.GetEffectiveMemoryTotal()
+	nowNano := time.Now().UnixNano()
+
+	if ok, valid := tryReserveFromWindow(activeMemWindow.Load(), growSize, minFree, curEffective, nowNano); valid {
+		if ok {
+			return nil
+		}
+		return ErrNotEnoughMemory
+	}
+
+	prev := activeMemWindow.Load()
+	w, err, _ := memProbeGroup.Do("probe", func() (*memBudgetWindow, error) {
+		now := time.Now().UnixNano()
+		if cur := activeMemWindow.Load(); cur != nil && cur != prev && cur.effectiveTotal == curEffective && now < cur.expiresAtNano {
+			if cur.avail.Load() >= minFree {
+				return cur, nil
+			}
+		}
+		p := conf.DetectRuntimeProfile()
+		if p.AvailableMemory < minFree {
 			return nil, ErrNotEnoughMemory
 		}
-		var res atomic.Uint64
-		res.Store(avail)
-		return &res, nil
+		win := &memBudgetWindow{
+			effectiveTotal: p.EffectiveMemory,
+			probedAtNano:   now,
+			expiresAtNano:  now + int64(memWindowTTL),
+		}
+		win.avail.Store(p.AvailableMemory)
+		activeMemWindow.Store(win)
+		return win, nil
 	})
 	if err != nil {
 		return err
 	}
-	res := r.(*atomic.Uint64)
-	for {
-		available := res.Load()
-		if available < growSize || available-growSize < conf.MinFreeMemory {
-			return ErrNotEnoughMemory
-		}
-		if res.CompareAndSwap(available, available-growSize) {
-			return nil
-		}
+	nowNano = time.Now().UnixNano()
+	if ok, _ := tryReserveFromWindow(w, growSize, minFree, w.effectiveTotal, nowNano); ok {
+		return nil
 	}
+	return ErrNotEnoughMemory
 }
 
 func NewGuardedMemory(cap, max uint64) (m LinearMemory, err error) {

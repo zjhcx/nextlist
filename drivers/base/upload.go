@@ -5,12 +5,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/cache"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
-	"github.com/OpenListTeam/go-cache"
 )
 
 // storage upload progress, for upload recovery
-var UploadStateCache = cache.NewMemCache(cache.WithShards[any](32))
+var UploadStateCache = cache.NewMemCache(
+	cache.WithShards[any](8),
+	cache.WithMaxEntries[any](1024),
+)
 
 // Save upload progress for 20 minutes
 func SaveUploadProgress(driver driver.Driver, state any, keys ...string) bool {

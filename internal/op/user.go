@@ -1,6 +1,8 @@
 package op
 
 import (
+	"sync/atomic"
+
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
@@ -8,30 +10,47 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 )
 
-var userG singleflight.Group[*model.User]
-var guestUser *model.User
-var adminUser *model.User
+var (
+	userG     singleflight.Group[*model.User]
+	roleUserG singleflight.Group[*model.User]
+	guestUser atomic.Pointer[model.User]
+	adminUser atomic.Pointer[model.User]
+)
 
 func GetAdmin() (*model.User, error) {
-	if adminUser == nil {
+	if u := adminUser.Load(); u != nil {
+		return u, nil
+	}
+	user, err, _ := roleUserG.Do("admin", func() (*model.User, error) {
+		if u := adminUser.Load(); u != nil {
+			return u, nil
+		}
 		user, err := db.GetUserByRole(model.ADMIN)
 		if err != nil {
 			return nil, err
 		}
-		adminUser = user
-	}
-	return adminUser, nil
+		adminUser.Store(user)
+		return user, nil
+	})
+	return user, err
 }
 
 func GetGuest() (*model.User, error) {
-	if guestUser == nil {
+	if u := guestUser.Load(); u != nil {
+		return u, nil
+	}
+	user, err, _ := roleUserG.Do("guest", func() (*model.User, error) {
+		if u := guestUser.Load(); u != nil {
+			return u, nil
+		}
 		user, err := db.GetUserByRole(model.GUEST)
 		if err != nil {
 			return nil, err
 		}
-		guestUser = user
-	}
-	return guestUser, nil
+		guestUser.Store(user)
+		return user, nil
+	})
+	return user, err
 }
 
 func GetUserByRole(role int) (*model.User, error) {
@@ -89,11 +108,11 @@ func UpdateUser(u *model.User) error {
 	if err != nil {
 		return err
 	}
-	if u.IsAdmin() {
-		adminUser = nil
+	if u.IsAdmin() || old.IsAdmin() {
+		adminUser.Store(nil)
 	}
-	if u.IsGuest() {
-		guestUser = nil
+	if u.IsGuest() || old.IsGuest() {
+		guestUser.Store(nil)
 	}
 	Cache.DeleteUser(old.Username)
 	u.BasePath = utils.FixAndCleanPath(u.BasePath)
@@ -119,10 +138,10 @@ func DelUserCache(username string) error {
 		return err
 	}
 	if user.IsAdmin() {
-		adminUser = nil
+		adminUser.Store(nil)
 	}
 	if user.IsGuest() {
-		guestUser = nil
+		guestUser.Store(nil)
 	}
 	Cache.DeleteUser(username)
 	return nil

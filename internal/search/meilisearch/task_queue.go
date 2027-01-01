@@ -28,7 +28,7 @@ type TaskQueueManager struct {
 	queue        map[string]*QueuedTask // parent -> task
 	pendingTasks map[string][]int64     // parent -> all submitted taskUIDs
 	mu           sync.RWMutex
-	ticker       *time.Ticker
+	wakeCh       chan struct{}
 	stopCh       chan struct{}
 	m            *Meilisearch
 	consuming    atomic.Bool // flag to prevent concurrent consumption
@@ -37,10 +37,9 @@ type TaskQueueManager struct {
 // NewTaskQueueManager creates a new task queue manager
 func NewTaskQueueManager(m *Meilisearch) *TaskQueueManager {
 	return &TaskQueueManager{
-		queue:        make(map[string]*QueuedTask),
-		pendingTasks: make(map[string][]int64),
-		stopCh:       make(chan struct{}),
-		m:            m,
+		wakeCh: make(chan struct{}, 1),
+		stopCh: make(chan struct{}),
+		m:      m,
 	}
 }
 
@@ -55,8 +54,9 @@ func calculateDepth(path string) int {
 // Enqueue enqueues a task with current file system state
 func (tqm *TaskQueueManager) Enqueue(parent string, objs []model.Obj) {
 	tqm.mu.Lock()
-	defer tqm.mu.Unlock()
-
+	if tqm.queue == nil {
+		tqm.queue = make(map[string]*QueuedTask)
+	}
 	// deduplicate: overwrite existing task with the same parent
 	tqm.queue[parent] = &QueuedTask{
 		Parent:    parent,
@@ -64,31 +64,61 @@ func (tqm *TaskQueueManager) Enqueue(parent string, objs []model.Obj) {
 		Depth:     calculateDepth(parent),
 		EnqueueAt: time.Now(),
 	}
+	tqm.mu.Unlock()
+
+	select {
+	case tqm.wakeCh <- struct{}{}:
+	default:
+	}
 	log.Debugf("enqueued update task for parent: %s, depth: %d, objs: %d", parent, calculateDepth(parent), len(objs))
 }
 
-// Start starts the task queue consumer
+// Start starts the task queue consumer; parks with zero wakeups while idle.
 func (tqm *TaskQueueManager) Start() {
-	tqm.ticker = time.NewTicker(30 * time.Second)
 	go func() {
+		var timer *time.Timer
+		defer func() {
+			if timer != nil {
+				timer.Stop()
+			}
+		}()
 		for {
 			select {
-			case <-tqm.ticker.C:
-				tqm.consume()
+			case <-tqm.wakeCh:
 			case <-tqm.stopCh:
 				log.Info("task queue manager stopped")
 				return
 			}
+
+			for {
+				if timer == nil {
+					timer = time.NewTimer(30 * time.Second)
+				} else {
+					timer.Reset(30 * time.Second)
+				}
+				select {
+				case <-timer.C:
+					tqm.consume()
+					tqm.mu.RLock()
+					hasMore := len(tqm.queue) > 0
+					tqm.mu.RUnlock()
+					if !hasMore {
+						break
+					}
+					continue
+				case <-tqm.stopCh:
+					log.Info("task queue manager stopped")
+					return
+				}
+				break
+			}
 		}
 	}()
-	log.Info("task queue manager started, will consume every 30 seconds")
+	log.Info("task queue manager started (demand-driven, 30s batch window)")
 }
 
 // Stop stops the task queue consumer
 func (tqm *TaskQueueManager) Stop() {
-	if tqm.ticker != nil {
-		tqm.ticker.Stop()
-	}
 	close(tqm.stopCh)
 }
 
@@ -102,21 +132,19 @@ func (tqm *TaskQueueManager) consume() {
 	defer tqm.consuming.Store(false)
 
 	tqm.mu.Lock()
-
+	if len(tqm.queue) == 0 {
+		tqm.queue = nil
+		tqm.mu.Unlock()
+		return
+	}
 	// extract all tasks
 	tasks := make([]*QueuedTask, 0, len(tqm.queue))
 	for _, task := range tqm.queue {
 		tasks = append(tasks, task)
 	}
-
-	// clear queue
-	tqm.queue = make(map[string]*QueuedTask)
-
+	// clear queue so idle periods retain zero map buckets
+	tqm.queue = nil
 	tqm.mu.Unlock()
-
-	if len(tasks) == 0 {
-		return
-	}
 
 	log.Infof("consuming task queue: %d tasks", len(tasks))
 
@@ -159,6 +187,9 @@ func (tqm *TaskQueueManager) consume() {
 			if !allCompleted {
 				// Re-enqueue the task if not already in queue (avoid overwriting newer snapshots)
 				tqm.mu.Lock()
+				if tqm.queue == nil {
+					tqm.queue = make(map[string]*QueuedTask)
+				}
 				if _, exists := tqm.queue[task.Parent]; !exists {
 					tqm.queue[task.Parent] = task
 					log.Debugf("re-enqueued skipped task for parent %s due to pending tasks", task.Parent)
@@ -173,6 +204,9 @@ func (tqm *TaskQueueManager) consume() {
 			log.Debugf("all previous tasks for parent %s are completed, proceeding with new task", task.Parent)
 			tqm.mu.Lock()
 			delete(tqm.pendingTasks, task.Parent)
+			if len(tqm.pendingTasks) == 0 {
+				tqm.pendingTasks = nil
+			}
 			tqm.mu.Unlock()
 		}
 
@@ -242,6 +276,9 @@ func (tqm *TaskQueueManager) executeTask(ctx context.Context, task *QueuedTask) 
 	// Record all task UIDs for this parent
 	if len(allTaskUIDs) > 0 {
 		tqm.mu.Lock()
+		if tqm.pendingTasks == nil {
+			tqm.pendingTasks = make(map[string][]int64)
+		}
 		tqm.pendingTasks[parent] = allTaskUIDs
 		tqm.mu.Unlock()
 		log.Debugf("recorded %d taskUIDs for parent %s", len(allTaskUIDs), parent)

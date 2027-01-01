@@ -7,12 +7,12 @@ import (
 	"errors"
 	"image/png"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/cache"
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
-	"github.com/OpenListTeam/go-cache"
 	"github.com/cloudwego/hertz/pkg/app"
 	hutils "github.com/cloudwego/hertz/pkg/common/utils"
 	"github.com/pquerna/otp/totp"

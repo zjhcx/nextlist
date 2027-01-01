@@ -19,8 +19,7 @@ func ListDriverNames(ctx context.Context, c *app.RequestContext) {
 
 func GetDriverInfo(ctx context.Context, c *app.RequestContext) {
 	driverName := c.Query("driver")
-	infoMap := op.GetDriverInfoMap()
-	items, ok := infoMap[driverName]
+	items, ok := op.GetDriverInfo(driverName)
 	if !ok {
 		common.ErrorStrResp(c, fmt.Sprintf("driver [%s] not found", driverName), 404)
 		return

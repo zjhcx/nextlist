@@ -8,13 +8,13 @@ import (
 
 	"errors"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/cache"
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/singleflight"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
-	"github.com/OpenListTeam/go-cache"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -43,9 +43,29 @@ func makeJoined(sdb []model.SharingDB) []model.Sharing {
 	})
 }
 
-var sharingCache = cache.NewMemCache(cache.WithShards[*model.Sharing](max(2, conf.ActiveRuntimeProfile().CPUCores*2)))
+var sharingCache = func() *cache.MemCache[*model.Sharing] {
+	p := conf.ActiveRuntimeProfile()
+	c := cache.NewMemCache(
+		cache.WithShards[*model.Sharing](p.CacheShards),
+		cache.WithMaxEntries[*model.Sharing](max(64, p.ObjMetaCacheEntries/2)),
+	)
+	cache.RegisterRebalance(func(rp conf.RuntimeProfile) {
+		c.SetMaxEntries(max(64, rp.ObjMetaCacheEntries/2))
+	})
+	return c
+}()
 var sharingG singleflight.Group[*model.Sharing]
-var sharingAccessCache = cache.NewMemCache[struct{}]()
+var sharingAccessCache = func() *cache.MemCache[struct{}] {
+	p := conf.ActiveRuntimeProfile()
+	c := cache.NewMemCache(
+		cache.WithShards[struct{}](p.CacheShards),
+		cache.WithMaxEntries[struct{}](max(256, p.SessionCacheEntries*4)),
+	)
+	cache.RegisterRebalance(func(rp conf.RuntimeProfile) {
+		c.SetMaxEntries(max(256, rp.SessionCacheEntries*4))
+	})
+	return c
+}()
 
 const sharingAccessCountDelay = 30 * time.Minute
 
