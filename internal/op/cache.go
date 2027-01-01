@@ -16,6 +16,18 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+type fastSettingSnap struct {
+	version       uint64
+	expiresAtNano int64
+	byKey         map[string]*model.SettingItem
+}
+
+type fastUserSnap struct {
+	version       uint64
+	expiresAtNano int64
+	byName        map[string]*model.User
+}
+
 type CacheManager struct {
 	mu           sync.RWMutex
 	ttlPolicy    cache.TTLPolicy
@@ -27,6 +39,10 @@ type CacheManager struct {
 	userCache    *cache.KeyedCache[*model.User]           // Cache for user data
 	settingCache *cache.KeyedCache[any]                   // Cache for settings
 	detailCache  *cache.KeyedCache[*model.StorageDetails] // Cache for storage details
+
+	snapMu      sync.Mutex
+	settingSnap atomic.Pointer[fastSettingSnap]
+	userSnap    atomic.Pointer[fastUserSnap]
 }
 
 func NewCacheManager() *CacheManager {
@@ -86,6 +102,11 @@ func (cm *CacheManager) ConfigureFromProfile(p conf.RuntimeProfile) {
 	cm.detailCache.SetMaxEntries(p.DetailCacheEntries)
 }
 
+// SettingCacheVersion returns the active settingCache mutation version counter.
+func (cm *CacheManager) SettingCacheVersion() uint64 {
+	return cm.settingCache.Version()
+}
+
 // global instance
 var Cache = func() *CacheManager {
 	cm := NewCacheManager()
@@ -133,7 +154,7 @@ func (cm *CacheManager) MarkDeleted(storage driver.Driver, path string) {
 
 // IsDeleted reports whether path has an active delete tombstone.
 func (cm *CacheManager) IsDeleted(storage driver.Driver, path string) bool {
-	if storage.Config().NoCache {
+	if storage.Config().NoCache || cm.deleteCache.IsEmpty() {
 		return false
 	}
 	_, ok := cm.deleteCache.Get(Key(storage, path))
@@ -287,30 +308,168 @@ func (cm *CacheManager) removeDirectoryObject(storage driver.Driver, dirPath str
 	}
 }
 
+const (
+	maxFastSettingSnapEntries = 256
+	maxFastUserSnapEntries    = 64
+	fastSnapTTL               = 55 * time.Minute
+)
+
+func (cm *CacheManager) promoteUserSnap(username string, user *model.User, expectedVer uint64) {
+	cm.snapMu.Lock()
+	defer cm.snapMu.Unlock()
+	if cm.userCache.Version() != expectedVer {
+		return
+	}
+	now := time.Now()
+	prev := cm.userSnap.Load()
+	if prev != nil && prev.version == expectedVer && now.UnixNano() < prev.expiresAtNano {
+		if _, ok := prev.byName[username]; ok || len(prev.byName) >= maxFastUserSnapEntries {
+			return
+		}
+		next := make(map[string]*model.User, len(prev.byName)+1)
+		for k, v := range prev.byName {
+			next[k] = v
+		}
+		next[username] = user
+		cm.userSnap.Store(&fastUserSnap{
+			version:       expectedVer,
+			expiresAtNano: prev.expiresAtNano,
+			byName:        next,
+		})
+		return
+	}
+	cm.userSnap.Store(&fastUserSnap{
+		version:       expectedVer,
+		expiresAtNano: now.Add(fastSnapTTL).UnixNano(),
+		byName:        map[string]*model.User{username: user},
+	})
+}
+
 // cache user data
 func (cm *CacheManager) SetUser(username string, user *model.User) {
+	cm.snapMu.Lock()
+	prev := cm.userSnap.Load()
+	prevVer := cm.userCache.Version()
 	cm.userCache.Set(username, user)
+	newVer := cm.userCache.Version()
+	now := time.Now()
+	if prev != nil && prev.version == prevVer && newVer == prevVer+1 &&
+		now.UnixNano() < prev.expiresAtNano && len(prev.byName) < maxFastUserSnapEntries {
+		next := make(map[string]*model.User, len(prev.byName)+1)
+		for k, v := range prev.byName {
+			next[k] = v
+		}
+		next[username] = user
+		cm.userSnap.Store(&fastUserSnap{
+			version:       newVer,
+			expiresAtNano: prev.expiresAtNano,
+			byName:        next,
+		})
+	} else {
+		cm.userSnap.Store(&fastUserSnap{
+			version:       newVer,
+			expiresAtNano: now.Add(fastSnapTTL).UnixNano(),
+			byName:        map[string]*model.User{username: user},
+		})
+	}
+	cm.snapMu.Unlock()
 }
 
 // cached user data
 func (cm *CacheManager) GetUser(username string) (*model.User, bool) {
-	return cm.userCache.Get(username)
+	curVer := cm.userCache.Version()
+	if snap := cm.userSnap.Load(); snap != nil && snap.version == curVer && time.Now().UnixNano() < snap.expiresAtNano {
+		if u, ok := snap.byName[username]; ok {
+			return u, true
+		}
+	}
+	u, ok := cm.userCache.Get(username)
+	if ok {
+		cm.promoteUserSnap(username, u, cm.userCache.Version())
+	}
+	return u, ok
 }
 
 // remove user data from cache
 func (cm *CacheManager) DeleteUser(username string) {
+	cm.snapMu.Lock()
 	cm.userCache.Delete(username)
+	cm.userSnap.Store(nil)
+	cm.snapMu.Unlock()
+}
+
+func (cm *CacheManager) promoteSettingSnap(key string, setting *model.SettingItem, expectedVer uint64) {
+	cm.snapMu.Lock()
+	defer cm.snapMu.Unlock()
+	if cm.settingCache.Version() != expectedVer {
+		return
+	}
+	now := time.Now()
+	prev := cm.settingSnap.Load()
+	if prev != nil && prev.version == expectedVer && now.UnixNano() < prev.expiresAtNano {
+		if _, ok := prev.byKey[key]; ok || len(prev.byKey) >= maxFastSettingSnapEntries {
+			return
+		}
+		next := make(map[string]*model.SettingItem, len(prev.byKey)+1)
+		for k, v := range prev.byKey {
+			next[k] = v
+		}
+		next[key] = setting
+		cm.settingSnap.Store(&fastSettingSnap{
+			version:       expectedVer,
+			expiresAtNano: prev.expiresAtNano,
+			byKey:         next,
+		})
+		return
+	}
+	cm.settingSnap.Store(&fastSettingSnap{
+		version:       expectedVer,
+		expiresAtNano: now.Add(fastSnapTTL).UnixNano(),
+		byKey:         map[string]*model.SettingItem{key: setting},
+	})
 }
 
 // caches setting
 func (cm *CacheManager) SetSetting(key string, setting *model.SettingItem) {
+	cm.snapMu.Lock()
+	prev := cm.settingSnap.Load()
+	prevVer := cm.settingCache.Version()
 	cm.settingCache.Set(key, setting)
+	newVer := cm.settingCache.Version()
+	now := time.Now()
+	if prev != nil && prev.version == prevVer && newVer == prevVer+1 &&
+		now.UnixNano() < prev.expiresAtNano && len(prev.byKey) < maxFastSettingSnapEntries {
+		next := make(map[string]*model.SettingItem, len(prev.byKey)+1)
+		for k, v := range prev.byKey {
+			next[k] = v
+		}
+		next[key] = setting
+		cm.settingSnap.Store(&fastSettingSnap{
+			version:       newVer,
+			expiresAtNano: prev.expiresAtNano,
+			byKey:         next,
+		})
+	} else {
+		cm.settingSnap.Store(&fastSettingSnap{
+			version:       newVer,
+			expiresAtNano: now.Add(fastSnapTTL).UnixNano(),
+			byKey:         map[string]*model.SettingItem{key: setting},
+		})
+	}
+	cm.snapMu.Unlock()
 }
 
 // cached setting
 func (cm *CacheManager) GetSetting(key string) (*model.SettingItem, bool) {
+	curVer := cm.settingCache.Version()
+	if snap := cm.settingSnap.Load(); snap != nil && snap.version == curVer && time.Now().UnixNano() < snap.expiresAtNano {
+		if setting, ok := snap.byKey[key]; ok {
+			return setting, true
+		}
+	}
 	if data, exists := cm.settingCache.Get(key); exists {
 		if setting, ok := data.(*model.SettingItem); ok {
+			cm.promoteSettingSnap(key, setting, cm.settingCache.Version())
 			return setting, true
 		}
 	}
@@ -319,7 +478,19 @@ func (cm *CacheManager) GetSetting(key string) (*model.SettingItem, bool) {
 
 // cache setting groups
 func (cm *CacheManager) SetSettingGroup(key string, settings []model.SettingItem) {
+	cm.snapMu.Lock()
+	prev := cm.settingSnap.Load()
+	prevVer := cm.settingCache.Version()
 	cm.settingCache.Set(key, settings)
+	newVer := cm.settingCache.Version()
+	if prev != nil && prev.version == prevVer && newVer == prevVer+1 && time.Now().UnixNano() < prev.expiresAtNano {
+		cm.settingSnap.Store(&fastSettingSnap{
+			version:       newVer,
+			expiresAtNano: prev.expiresAtNano,
+			byKey:         prev.byKey,
+		})
+	}
+	cm.snapMu.Unlock()
 }
 
 // cached setting group
@@ -357,6 +528,10 @@ func (cm *CacheManager) ClearAll() {
 	cm.userCache.Clear()
 	cm.settingCache.Clear()
 	cm.detailCache.Clear()
+	cm.settingSnap.Store(nil)
+	cm.userSnap.Store(nil)
+	adminUser.Store(nil)
+	guestUser.Store(nil)
 }
 
 type directoryCache struct {

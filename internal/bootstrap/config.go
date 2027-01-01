@@ -137,6 +137,10 @@ func InitConfig() {
 
 	if conf.Conf.AutoMemoryLimit > 0 {
 		conf.AutoMemoryLimit = uint64(conf.Conf.AutoMemoryLimit) << 20
+		if !conf.Conf.Force && profile.EffectiveMemory > 0 {
+			lowMemCap := max(uint64(profile.PageSize)*64, profile.EffectiveMemory/32)
+			conf.AutoMemoryLimit = min(conf.AutoMemoryLimit, lowMemCap)
+		}
 	} else {
 		conf.AutoMemoryLimit = 0
 	}

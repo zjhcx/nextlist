@@ -166,11 +166,12 @@ type InitReq struct {
 // upload tasks not being persisted); a restart drops them and the ring files
 // are swept on the next start.
 type Manager struct {
-	mu     sync.Mutex
-	byID   map[string]*Session
-	byKey  map[string]string
-	gcOnce sync.Once
-	ttl    time.Duration // 0 means defaultSessionTTL; tests shrink it per instance
+	mu        sync.Mutex
+	byID      map[string]*Session
+	byKey     map[string]string
+	sweepOnce sync.Once
+	gcRunning bool
+	ttl       time.Duration // 0 means defaultSessionTTL; tests shrink it per instance
 }
 
 func (m *Manager) sessionTTL() time.Duration {
@@ -180,10 +181,7 @@ func (m *Manager) sessionTTL() time.Duration {
 	return defaultSessionTTL
 }
 
-var DefaultManager = &Manager{
-	byID:  make(map[string]*Session),
-	byKey: make(map[string]string),
-}
+var DefaultManager = &Manager{}
 
 func (m *Manager) dir() string {
 	return filepath.Join(conf.Conf.TempDir, "multipart")
@@ -211,26 +209,42 @@ func hashesQualifyResume(old, new map[*utils.HashType]string) bool {
 	return shared
 }
 
-// StartGC sweeps ring files orphaned by a previous run and starts the expiry
-// loop. It is called at server startup so orphans are reclaimed even if no
-// multipart upload ever happens again; Init also calls it, so embedders that
-// skip the server wiring still get GC lazily.
+// StartGC sweeps ring files orphaned by a previous run. The periodic expiry
+// ticker only runs while at least one multipart session is active so idle
+// servers incur zero background wakeups or goroutines.
 func (m *Manager) StartGC() {
-	m.ensureGC()
+	m.sweepOrphans()
 }
 
-func (m *Manager) ensureGC() {
-	m.gcOnce.Do(func() {
+func (m *Manager) sweepOrphans() {
+	m.sweepOnce.Do(func() {
 		// sweep ring files orphaned by a previous run; bootstrap's CleanTempDir
 		// only runs when no transfer tasks are pending, so do not rely on it
 		_ = os.RemoveAll(m.dir())
-		go func() {
-			ticker := time.NewTicker(gcInterval)
-			for range ticker.C {
-				m.gc()
-			}
-		}()
 	})
+}
+
+func (m *Manager) ensureGCLocked() {
+	if m.gcRunning || len(m.byID) == 0 {
+		return
+	}
+	m.gcRunning = true
+	go func() {
+		ticker := time.NewTicker(gcInterval)
+		defer ticker.Stop()
+		for range ticker.C {
+			m.gc()
+			m.mu.Lock()
+			if len(m.byID) == 0 {
+				m.byID = nil
+				m.byKey = nil
+				m.gcRunning = false
+				m.mu.Unlock()
+				return
+			}
+			m.mu.Unlock()
+		}
+	}()
 }
 
 func (m *Manager) gc() {
@@ -281,6 +295,10 @@ func (m *Manager) remove(s *Session) {
 	if m.byKey[key] == s.ID {
 		delete(m.byKey, key)
 	}
+	if len(m.byID) == 0 {
+		m.byID = nil
+		m.byKey = nil
+	}
 }
 
 func (m *Manager) get(user *model.User, id string) (*Session, error) {
@@ -299,7 +317,7 @@ func (m *Manager) get(user *model.User, id string) (*Session, error) {
 // Init creates a session and starts its pipeline, or returns the live session
 // for the same (user, path, size) so an interrupted client resumes implicitly.
 func (m *Manager) Init(req InitReq) (SessionSnapshot, bool, error) {
-	m.ensureGC()
+	m.sweepOrphans()
 	if req.Size <= 0 {
 		return SessionSnapshot{}, false, fmt.Errorf("multipart upload requires a positive X-File-Size, got %d", req.Size)
 	}
@@ -359,8 +377,15 @@ func (m *Manager) Init(req InitReq) (SessionSnapshot, bool, error) {
 	s.mu.Unlock()
 
 	m.mu.Lock()
+	if m.byID == nil {
+		m.byID = make(map[string]*Session)
+	}
+	if m.byKey == nil {
+		m.byKey = make(map[string]string)
+	}
 	m.byID[s.ID] = s
 	m.byKey[key] = s.ID
+	m.ensureGCLocked()
 	m.mu.Unlock()
 	return snap, false, nil
 }

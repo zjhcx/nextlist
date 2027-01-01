@@ -2,6 +2,9 @@ package webdav
 
 import (
 	"net/http"
+	"sync"
+
+	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 )
 
 type bufferedResponseWriter struct {
@@ -9,6 +12,8 @@ type bufferedResponseWriter struct {
 	data       []byte
 	header     http.Header
 }
+
+var bufferedResponseWriterPool sync.Pool
 
 func (w *bufferedResponseWriter) Header() http.Header {
 	if w.header == nil {
@@ -39,8 +44,33 @@ func (w *bufferedResponseWriter) WriteToResponse(rw http.ResponseWriter) (int, e
 	return rw.Write(w.data)
 }
 
-func newBufferedResponseWriter() *bufferedResponseWriter {
-	return &bufferedResponseWriter{
-		statusCode: 0,
+func acquireBufferedResponseWriter() *bufferedResponseWriter {
+	if v := bufferedResponseWriterPool.Get(); v != nil {
+		return v.(*bufferedResponseWriter)
 	}
+	return &bufferedResponseWriter{}
+}
+
+func releaseBufferedResponseWriter(w *bufferedResponseWriter) {
+	if w == nil {
+		return
+	}
+	w.statusCode = 0
+	if w.header != nil {
+		clear(w.header)
+	}
+	maxKeep := conf.ActiveRuntimeProfile().HertzMaxKeepBodySize
+	if maxKeep <= 0 {
+		maxKeep = 16 << 10
+	}
+	if cap(w.data) <= maxKeep {
+		w.data = w.data[:0]
+	} else {
+		w.data = nil
+	}
+	bufferedResponseWriterPool.Put(w)
+}
+
+func newBufferedResponseWriter() *bufferedResponseWriter {
+	return acquireBufferedResponseWriter()
 }

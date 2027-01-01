@@ -44,7 +44,47 @@ func TestSessionTokensAreUniqueAndRevocable(t *testing.T) {
 	if _, err := ParseToken(second); err != nil {
 		t.Fatal("other login was revoked")
 	}
+	// Rotating SecretKey must immediately reject previously cached tokens.
+	prevSecret := SecretKey
+	SecretKey = []byte("rotated-session-test-secret")
+	if _, err := ParseToken(second); err == nil {
+		t.Fatal("token signed with old SecretKey was accepted after rotation")
+	}
+	SecretKey = prevSecret
+	if _, err := ParseToken(second); err != nil {
+		t.Fatalf("token rejected after restoring original SecretKey: %v", err)
+	}
 	if _, err := ParseToken("malformed"); err == nil {
 		t.Fatal("malformed token accepted")
 	}
+}
+
+func BenchmarkParseTokenParallel(b *testing.B) {
+	oldConf, oldKey := conf.Conf, SecretKey
+	conf.Conf = &conf.Config{TokenExpiresIn: 1}
+	SecretKey = []byte("bench-session-secret")
+	b.Cleanup(func() { conf.Conf, SecretKey = oldConf, oldKey })
+
+	d, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	db.Init(d)
+	tok, err := GenerateToken(&model.User{ID: 1, Username: "admin", PwdTS: 100})
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := ParseToken(tok); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			if _, err := ParseToken(tok); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

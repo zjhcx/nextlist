@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/metrics"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -39,6 +40,8 @@ type RuntimeProfile struct {
 	UserCacheEntries    int
 	SettingCacheEntries int
 	DetailCacheEntries  int
+	SessionCacheEntries int
+	CacheShards         int
 	CacheConcurrency    int
 	CacheGCInterval     time.Duration
 
@@ -47,6 +50,12 @@ type RuntimeProfile struct {
 	HTTPMaxIdleConnsPerHost int
 	IdleResourceTTL         time.Duration
 	MaxErrorBodyBytes       int64
+
+	HertzMaxKeepBodySize int
+	HertzReadBufferSize  int
+
+	DBMaxOpenConns int
+	DBMaxIdleConns int
 
 	StreamWindowSize     int
 	StreamCopyBufferSize int
@@ -145,6 +154,13 @@ func ReadCgroupMemoryState() (limit uint64, usage uint64, hasLimit bool) {
 	return limit, usage, hasLimit
 }
 
+func roundDownPow2(n int) int {
+	if n <= 1 {
+		return 1
+	}
+	return 1 << (bits.Len(uint(n)) - 1)
+}
+
 func roundDownPow2Pages(n, pageSize int) int {
 	if pageSize <= 0 {
 		pageSize = 4096
@@ -188,6 +204,8 @@ func ComputeRuntimeProfile(hostMem, effectiveMem, availableMem uint64, cpuCores,
 
 	if effectiveMem == 0 {
 		// Fallback when OS memory stats are unavailable: derive purely from pageSize and cpuCores.
+		p.CacheShards = roundDownPow2(min(64, max(1, cpuCores*4)))
+		p.SessionCacheEntries = max(64, cpuCores*256)
 		p.CacheConcurrency = max(2, cpuCores*4)
 		p.CacheGCInterval = 3 * time.Minute
 		p.HTTPBufferSize = pageSize * 8
@@ -195,6 +213,10 @@ func ComputeRuntimeProfile(hostMem, effectiveMem, availableMem uint64, cpuCores,
 		p.HTTPMaxIdleConnsPerHost = max(2, cpuCores*8)
 		p.IdleResourceTTL = 60 * time.Second
 		p.MaxErrorBodyBytes = int64(pageSize * 16)
+		p.HertzMaxKeepBodySize = pageSize * 32
+		p.HertzReadBufferSize = pageSize * 2
+		p.DBMaxOpenConns = max(4, cpuCores*8)
+		p.DBMaxIdleConns = max(2, min(p.DBMaxOpenConns, cpuCores*4))
 		p.StreamWindowSize = pageSize * 64
 		p.StreamCopyBufferSize = pageSize * 16
 		return p
@@ -235,6 +257,16 @@ func ComputeRuntimeProfile(hostMem, effectiveMem, availableMem uint64, cpuCores,
 	p.UserCacheEntries = max(16, int((cacheBudget*4/100)/(128*ptrBytes)))
 	p.SettingCacheEntries = max(32, int((cacheBudget*3/100)/(64*ptrBytes)))
 	p.DetailCacheEntries = max(16, int((cacheBudget*3/100)/(64*ptrBytes)))
+	p.SessionCacheEntries = max(32, min(32768, p.UserCacheEntries*4))
+
+	// Power-of-two cache shard count: 1 shard on single-core / low-RAM devices to
+	// avoid per-shard header overhead, scaling up to 64 shards on multi-core hosts.
+	memShardCap := max(1, int(effectiveMem/(uint64(pageSize)*32768)))
+	cpuShardTarget := max(1, cpuCores*4)
+	if cpuCores <= 1 {
+		cpuShardTarget = 1
+	}
+	p.CacheShards = roundDownPow2(min(64, min(cpuShardTarget, memShardCap)))
 
 	memConcurrency := int(effectiveMem / (uint64(pageSize) * 8192))
 	p.CacheConcurrency = max(2, min(cpuCores*8, memConcurrency+cpuCores*2))
@@ -256,7 +288,23 @@ func ComputeRuntimeProfile(hostMem, effectiveMem, availableMem uint64, cpuCores,
 	errCap := min(effectiveMem>>12, max(uint64(pageSize), availableMem>>8))
 	p.MaxErrorBodyBytes = int64(max(uint64(pageSize), min(errCap, uint64(pageSize)*256)))
 
-	// 5. Streaming prefetch window & copy buffers scaled per core and page size.
+	// 5. Hertz pooled RequestContext body retention & read buffer size:
+	// Shrinks to 16 KiB on constrained hosts so multi-hundred-KiB JSON/WebDAV buffers
+	// are released immediately on request recycle, while scaling up to 1 MiB on
+	// high-RAM servers so large directory listings and PROPFIND payloads reuse pooled slices.
+	weightedMem := uint64(float64(effectiveMem) * (0.5 + 0.5*freeRatio))
+	rawKeepBody := int(weightedMem / uint64(max(4, cpuCores)*2048))
+	p.HertzMaxKeepBodySize = min(pageSize*256, max(pageSize*4, roundDownPow2Pages(rawKeepBody, pageSize)))
+
+	rawReadBuf := int(effectiveMem / (uint64(max(4, cpuCores)) * 32768))
+	p.HertzReadBufferSize = min(pageSize*4, max(pageSize, roundDownPow2Pages(rawReadBuf, pageSize)))
+
+	// 6. External SQL (MySQL/Postgres) connection pool bounds scaled by RAM & cores.
+	sqlMemCap := max(4, int(effectiveMem/(uint64(pageSize)*4096)))
+	p.DBMaxOpenConns = max(4, min(cpuCores*16, sqlMemCap))
+	p.DBMaxIdleConns = max(2, min(p.DBMaxOpenConns, cpuCores*4))
+
+	// 7. Streaming prefetch window & copy buffers scaled per core and page size.
 	maxStreamWin := pageSize * 256
 	rawWin := int(effectiveMem / uint64(max(1, cpuCores)*512))
 	p.StreamWindowSize = min(maxStreamWin, roundDownPow2Pages(rawWin, pageSize))
@@ -267,8 +315,62 @@ func ComputeRuntimeProfile(hostMem, effectiveMem, availableMem uint64, cpuCores,
 	return p
 }
 
-// DetectRuntimeProfile probes live host/cgroup memory and CPU state and computes
-// a fresh RuntimeProfile without mutating global state.
+// ParseGoMemLimit parses a Go GOMEMLIMIT environment string (bytes or B, KiB,
+// MiB, GiB, TiB suffixes), returning false for empty, "off", or invalid inputs.
+func ParseGoMemLimit(raw string) (uint64, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || s == "off" {
+		return 0, false
+	}
+	mult := uint64(1)
+	for _, suf := range []struct {
+		suffix string
+		scale  uint64
+	}{
+		{"TiB", 1 << 40},
+		{"GiB", 1 << 30},
+		{"MiB", 1 << 20},
+		{"KiB", 1 << 10},
+		{"B", 1},
+	} {
+		if strings.HasSuffix(s, suf.suffix) {
+			s = strings.TrimSuffix(s, suf.suffix)
+			mult = suf.scale
+			break
+		}
+	}
+	v, err := strconv.ParseUint(s, 10, 64)
+	if err != nil || v == 0 || v > uint64(math.MaxInt64)/mult {
+		return 0, false
+	}
+	limit := v * mult
+	if limit >= cgroupUnlimitedThreshold {
+		return 0, false
+	}
+	return limit, true
+}
+
+func readGoLiveRuntimeBytes() uint64 {
+	var samples [2]metrics.Sample
+	samples[0].Name = "/memory/classes/total:bytes"
+	samples[1].Name = "/memory/classes/heap/released:bytes"
+	metrics.Read(samples[:])
+	if samples[0].Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	total := samples[0].Value.Uint64()
+	var released uint64
+	if samples[1].Value.Kind() == metrics.KindUint64 {
+		released = samples[1].Value.Uint64()
+	}
+	if total > released {
+		return total - released
+	}
+	return 0
+}
+
+// DetectRuntimeProfile probes live host/cgroup/GOMEMLIMIT memory and CPU state
+// and computes a fresh RuntimeProfile without mutating global state.
 func DetectRuntimeProfile() RuntimeProfile {
 	var hostTotal, hostAvail uint64
 	if vm, err := mem.VirtualMemory(); err == nil && vm != nil {
@@ -288,6 +390,19 @@ func DetectRuntimeProfile() RuntimeProfile {
 			}
 		} else if cgUsage >= cgLimit && cgLimit > 0 {
 			effectiveAvail = 0
+		}
+	}
+	if goLimit, ok := ParseGoMemLimit(os.Getenv("GOMEMLIMIT")); ok {
+		if effectiveTotal == 0 || goLimit < effectiveTotal {
+			effectiveTotal = goLimit
+		}
+		liveBytes := readGoLiveRuntimeBytes()
+		var goAvail uint64
+		if goLimit > liveBytes {
+			goAvail = goLimit - liveBytes
+		}
+		if effectiveAvail == 0 || goAvail < effectiveAvail {
+			effectiveAvail = goAvail
 		}
 	}
 	// Honor explicit test/caller override if SetEffectiveMemoryTotal was called.

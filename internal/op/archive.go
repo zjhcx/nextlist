@@ -21,14 +21,23 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/stream"
 	"github.com/OpenListTeam/OpenList/v4/pkg/singleflight"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
-	gocache "github.com/OpenListTeam/go-cache"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/time/rate"
 )
 
 var (
-	archiveMetaCache = gocache.NewMemCache(gocache.WithShards[*model.ArchiveMetaProvider](64))
-	archiveMetaG     singleflight.Group[*model.ArchiveMetaProvider]
+	archiveMetaCache = func() *cache.MemCache[*model.ArchiveMetaProvider] {
+		p := conf.ActiveRuntimeProfile()
+		c := cache.NewMemCache(
+			cache.WithShards[*model.ArchiveMetaProvider](p.CacheShards),
+			cache.WithMaxEntries[*model.ArchiveMetaProvider](max(16, p.DirCacheEntries/2)),
+		)
+		cache.RegisterRebalance(func(rp conf.RuntimeProfile) {
+			c.SetMaxEntries(max(16, rp.DirCacheEntries/2))
+		})
+		return c
+	}()
+	archiveMetaG singleflight.Group[*model.ArchiveMetaProvider]
 )
 
 func GetArchiveMeta(ctx context.Context, storage driver.Driver, path string, args model.ArchiveMetaArgs) (*model.ArchiveMetaProvider, error) {
@@ -43,7 +52,7 @@ func GetArchiveMeta(ctx context.Context, storage driver.Driver, path string, arg
 			return nil, errs.Wrapf(err, "failed to get %s archive met: %+v", path, err)
 		}
 		if m.Expiration != nil {
-			archiveMetaCache.Set(key, m, gocache.WithEx[*model.ArchiveMetaProvider](*m.Expiration))
+			archiveMetaCache.Set(key, m, cache.WithEx[*model.ArchiveMetaProvider](*m.Expiration))
 		}
 		return m, nil
 	}
@@ -203,8 +212,18 @@ func getArchiveMeta(ctx context.Context, storage driver.Driver, path string, arg
 }
 
 var (
-	archiveListCache = gocache.NewMemCache(gocache.WithShards[[]model.Obj](64))
-	archiveListG     singleflight.Group[[]model.Obj]
+	archiveListCache = func() *cache.MemCache[[]model.Obj] {
+		p := conf.ActiveRuntimeProfile()
+		c := cache.NewMemCache(
+			cache.WithShards[[]model.Obj](p.CacheShards),
+			cache.WithMaxEntries[[]model.Obj](max(16, p.DirCacheEntries/2)),
+		)
+		cache.RegisterRebalance(func(rp conf.RuntimeProfile) {
+			c.SetMaxEntries(max(16, rp.DirCacheEntries/2))
+		})
+		return c
+	}()
+	archiveListG singleflight.Group[[]model.Obj]
 )
 
 func ListArchive(ctx context.Context, storage driver.Driver, path string, args model.ArchiveListArgs) ([]model.Obj, error) {
@@ -239,7 +258,7 @@ func ListArchive(ctx context.Context, storage driver.Driver, path string, args m
 		if !storage.Config().NoCache {
 			if len(files) > 0 {
 				log.Debugf("set cache: %s => %+v", key, files)
-				archiveListCache.Set(key, files, gocache.WithEx[[]model.Obj](time.Minute*time.Duration(storage.GetStorage().CacheExpiration)))
+				archiveListCache.Set(key, files, cache.WithEx[[]model.Obj](time.Minute*time.Duration(storage.GetStorage().CacheExpiration)))
 			} else {
 				log.Debugf("del cache: %s", key)
 				archiveListCache.Del(key)

@@ -36,9 +36,11 @@ var (
 // multipart uploads are streamed to local temp files part-by-part and
 // assembled into storage on completion, instead of being buffered in memory.
 type s3Backend struct {
-	meta    *sync.Map
-	listDir func(context.Context, string) ([]model.Obj, error)
-	uploads *sync.Map // map[gofakes3.UploadID]*multipartState
+	meta          *sync.Map
+	listDir       func(context.Context, string) ([]model.Obj, error)
+	uploads       *sync.Map // map[gofakes3.UploadID]*multipartState
+	reaperMu      sync.Mutex
+	reaperRunning bool
 }
 
 // newBackend creates a new SimpleBucketBackend.

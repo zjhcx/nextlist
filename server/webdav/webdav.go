@@ -55,37 +55,46 @@ func (h *Handler) stripPrefix(p string) (string, int, error) {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	status, err := http.StatusBadRequest, errUnsupportedMethod
-	brw := newBufferedResponseWriter()
-	useBufferedWriter := true
+	var brw *bufferedResponseWriter
+	acquireWriter := func() *bufferedResponseWriter {
+		if brw == nil {
+			brw = acquireBufferedResponseWriter()
+		}
+		return brw
+	}
+	defer func() {
+		if brw != nil {
+			releaseBufferedResponseWriter(brw)
+		}
+	}()
 	if h.LockSystem == nil {
 		status, err = http.StatusInternalServerError, errNoLockSystem
 	} else {
 		switch r.Method {
 		case "OPTIONS":
-			status, err = h.handleOptions(brw, r)
+			status, err = h.handleOptions(acquireWriter(), r)
 		case "GET", "HEAD", "POST":
-			useBufferedWriter = false
 			Writer := &common.WrittenResponseWriter{ResponseWriter: w}
 			status, err = h.handleGetHeadPost(Writer, r)
 			if status != 0 && Writer.IsWritten() {
 				status = 0
 			}
 		case "DELETE":
-			status, err = h.handleDelete(brw, r)
+			status, err = h.handleDelete(acquireWriter(), r)
 		case "PUT":
-			status, err = h.handlePut(brw, r)
+			status, err = h.handlePut(acquireWriter(), r)
 		case "MKCOL":
-			status, err = h.handleMkcol(brw, r)
+			status, err = h.handleMkcol(acquireWriter(), r)
 		case "COPY", "MOVE":
-			status, err = h.handleCopyMove(brw, r)
+			status, err = h.handleCopyMove(acquireWriter(), r)
 		case "LOCK":
-			status, err = h.handleLock(brw, r)
+			status, err = h.handleLock(acquireWriter(), r)
 		case "UNLOCK":
-			status, err = h.handleUnlock(brw, r)
+			status, err = h.handleUnlock(acquireWriter(), r)
 		case "PROPFIND":
-			status, err = h.handlePropfind(brw, r)
+			status, err = h.handlePropfind(acquireWriter(), r)
 		case "PROPPATCH":
-			status, err = h.handleProppatch(brw, r)
+			status, err = h.handleProppatch(acquireWriter(), r)
 		}
 	}
 
@@ -94,7 +103,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if status != http.StatusNoContent {
 			w.Write([]byte(StatusText(status)))
 		}
-	} else if useBufferedWriter {
+	} else if brw != nil {
 		brw.WriteToResponse(w)
 	}
 	if h.Logger != nil && err != nil {

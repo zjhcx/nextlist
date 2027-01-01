@@ -11,10 +11,11 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/OpenListTeam/go-cache"
-
+	"github.com/OpenListTeam/OpenList/v4/drivers/base"
+	"github.com/OpenListTeam/OpenList/v4/internal/cache"
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
@@ -46,7 +47,10 @@ type ssoBindingClaims struct {
 	jwt.RegisteredClaims
 }
 
-var stateCache = cache.NewMemCache[string](cache.WithShards[string](stateLength))
+var stateCache = cache.NewMemCache[string](
+	cache.WithShards[string](4),
+	cache.WithMaxEntries[string](2048),
+)
 
 func _keyState(clientID, state string) string {
 	return fmt.Sprintf("%s_%s", clientID, state)
@@ -253,7 +257,19 @@ func SSOLoginRedirect(ctx context.Context, c *app.RequestContext) {
 	c.Redirect(302, []byte(rUrl+urlValues.Encode()))
 }
 
-var ssoClient = resty.New().SetRetryCount(3)
+var (
+	ssoClient     *resty.Client
+	defaultSSOOne = sync.OnceValue(func() *resty.Client {
+		return base.NewRestyClient()
+	})
+)
+
+func getSSOClient() *resty.Client {
+	if ssoClient != nil {
+		return ssoClient
+	}
+	return defaultSSOOne()
+}
 
 func GetOIDCClient(ctx context.Context, c *app.RequestContext, useCompatibility bool, redirectUri, method string) (*oauth2.Config, error) {
 	if redirectUri == "" {
@@ -503,8 +519,9 @@ func SSOLoginCallback(ctx context.Context, c *app.RequestContext) {
 	}
 	var resp *resty.Response
 	var err error
+	client := getSSOClient()
 	if platform == "Dingtalk" {
-		resp, err = ssoClient.R().SetHeader("content-type", "application/json").SetHeader("Accept", "application/json").
+		resp, err = client.R().SetHeader("content-type", "application/json").SetHeader("Accept", "application/json").
 			SetBody(map[string]string{
 				"clientId":     clientId,
 				"clientSecret": clientSecret,
@@ -528,7 +545,7 @@ func SSOLoginCallback(ctx context.Context, c *app.RequestContext) {
 		if scope != "" {
 			formData["scope"] = scope
 		}
-		resp, err = ssoClient.R().SetHeader("Accept", "application/json").
+		resp, err = client.R().SetHeader("Accept", "application/json").
 			SetFormData(formData).SetFormData(additionalForm).Post(tokenUrl)
 	}
 	if err != nil {
@@ -537,11 +554,11 @@ func SSOLoginCallback(ctx context.Context, c *app.RequestContext) {
 	}
 	if platform == "Dingtalk" {
 		accessToken := utils.Json.Get(resp.Body(), "accessToken").ToString()
-		resp, err = ssoClient.R().SetHeader("x-acs-dingtalk-access-token", accessToken).
+		resp, err = client.R().SetHeader("x-acs-dingtalk-access-token", accessToken).
 			Get(userUrl)
 	} else {
 		accessToken := utils.Json.Get(resp.Body(), "access_token").ToString()
-		resp, err = ssoClient.R().SetHeader("Authorization", "Bearer "+accessToken).
+		resp, err = client.R().SetHeader("Authorization", "Bearer "+accessToken).
 			Get(userUrl)
 	}
 	if err != nil {

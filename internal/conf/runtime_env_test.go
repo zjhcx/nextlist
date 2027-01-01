@@ -64,4 +64,43 @@ func TestComputeRuntimeProfileScalesContinuously(t *testing.T) {
 		t.Fatalf("expected tight free RAM to sweep GC more frequently: tight=%v ample=%v",
 			tight.CacheGCInterval, ample.CacheGCInterval)
 	}
+
+	for _, p := range []RuntimeProfile{tiny, low, mid, high} {
+		if p.CacheShards < 1 || p.CacheShards&(p.CacheShards-1) != 0 {
+			t.Fatalf("CacheShards must be a positive power of two, got %d", p.CacheShards)
+		}
+	}
+	if !(tiny.CacheShards == 1 && high.CacheShards > mid.CacheShards) {
+		t.Fatalf("CacheShards did not scale from 1 on 1-core low-RAM to multi-shard on high-end: tiny=%d mid=%d high=%d",
+			tiny.CacheShards, mid.CacheShards, high.CacheShards)
+	}
+	if !(tiny.HertzMaxKeepBodySize < high.HertzMaxKeepBodySize) {
+		t.Fatalf("HertzMaxKeepBodySize did not scale with RAM: tiny=%d high=%d",
+			tiny.HertzMaxKeepBodySize, high.HertzMaxKeepBodySize)
+	}
+	if !(low.DBMaxOpenConns < high.DBMaxOpenConns && low.DBMaxIdleConns < high.DBMaxIdleConns) {
+		t.Fatalf("DB pool bounds did not scale with RAM/cores: low=(%d,%d) high=(%d,%d)",
+			low.DBMaxOpenConns, low.DBMaxIdleConns, high.DBMaxOpenConns, high.DBMaxIdleConns)
+	}
+}
+
+func TestParseGoMemLimitAndDetectCeiling(t *testing.T) {
+	if got, ok := ParseGoMemLimit("96MiB"); !ok || got != 96<<20 {
+		t.Fatalf("ParseGoMemLimit(96MiB) = (%d, %v), want (%d, true)", got, ok, 96<<20)
+	}
+	if _, ok := ParseGoMemLimit("off"); ok {
+		t.Fatal("ParseGoMemLimit(off) should return false")
+	}
+	if _, ok := ParseGoMemLimit(""); ok {
+		t.Fatal("ParseGoMemLimit(\"\") should return false")
+	}
+
+	t.Setenv("GOMEMLIMIT", "96MiB")
+	p := DetectRuntimeProfile()
+	if p.EffectiveMemory > 96<<20 {
+		t.Fatalf("expected DetectRuntimeProfile EffectiveMemory <= 96MiB under GOMEMLIMIT=96MiB, got %d", p.EffectiveMemory)
+	}
+	if p.AvailableMemory > p.EffectiveMemory {
+		t.Fatalf("expected AvailableMemory (%d) <= EffectiveMemory (%d)", p.AvailableMemory, p.EffectiveMemory)
+	}
 }

@@ -2,88 +2,129 @@ package cache
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
+type typedShard[T any] struct {
+	mu      sync.RWMutex
+	entries map[string]map[string]*CacheEntry[T]
+	peak    int
+}
+
 type TypedCache[T any] struct {
-	entries      map[string]map[string]*CacheEntry[T]
-	mu           sync.RWMutex
+	shards       []typedShard[T]
+	shardMask    uint64
 	ttl          time.Duration
-	maxEntries   int
-	totalEntries int
+	maxEntries   atomic.Int64
+	totalEntries atomic.Int64
+	evictCursor  atomic.Uint64
 }
 
 func NewTypedCache[T any](ttl time.Duration) *TypedCache[T] {
+	n := defaultCacheShards()
 	c := &TypedCache[T]{
-		entries: make(map[string]map[string]*CacheEntry[T]),
-		ttl:     ttl,
+		shards:    make([]typedShard[T], n),
+		shardMask: uint64(n - 1),
+		ttl:       ttl,
 	}
-	registerGC(c.GC)
+	registerManagedGC(c.gcManaged, c.Len)
 	return c
+}
+
+func (c *TypedCache[T]) shardFor(key string) *typedShard[T] {
+	return &c.shards[hashKey(key)&c.shardMask]
+}
+
+// Len returns the total number of sub-entries in O(1).
+func (c *TypedCache[T]) Len() int {
+	n := int(c.totalEntries.Load())
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+func (c *TypedCache[T]) OuterLen() int {
+	total := 0
+	for i := range c.shards {
+		s := &c.shards[i]
+		s.mu.RLock()
+		total += len(s.entries)
+		s.mu.RUnlock()
+	}
+	return total
 }
 
 // SetMaxEntries sets an upper bound on total cached sub-entries and trims excess immediately.
 // Zero or negative disables the limit.
 func (c *TypedCache[T]) SetMaxEntries(maxEntries int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.maxEntries = maxEntries
-	if maxEntries > 0 && c.totalEntries > maxEntries {
-		c.evictExpiredLocked()
-		for tk, entries := range c.entries {
-			if c.totalEntries <= maxEntries {
-				break
-			}
-			c.totalEntries -= len(entries)
-			delete(c.entries, tk)
-		}
+	c.maxEntries.Store(int64(maxEntries))
+	if maxEntries > 0 && c.totalEntries.Load() > int64(maxEntries) {
+		c.enforceLimit(int64(maxEntries))
 	}
 }
 
-func (c *TypedCache[T]) evictExpiredLocked() {
-	for tk, entries := range c.entries {
-		for key, entry := range entries {
-			if entry.Expired() {
-				delete(entries, key)
-				c.totalEntries--
-			}
-		}
-		if len(entries) == 0 {
-			delete(c.entries, tk)
-		}
-	}
-}
-
-func (c *TypedCache[T]) ensureCapacityLocked(key, typeKey string) {
-	if c.maxEntries <= 0 {
+func (c *TypedCache[T]) enforceLimit(limit int64) {
+	if limit <= 0 || c.totalEntries.Load() <= limit {
 		return
 	}
-	if entries, ok := c.entries[key]; ok {
-		if _, exists := entries[typeKey]; exists {
+	nShards := uint64(len(c.shards))
+	start := c.evictCursor.Add(1)
+	for i := range nShards {
+		if c.totalEntries.Load() <= limit {
 			return
 		}
-	}
-	if c.totalEntries < c.maxEntries {
-		return
-	}
-	c.evictExpiredLocked()
-	for c.totalEntries >= c.maxEntries {
-		evicted := false
-		for tk, entries := range c.entries {
-			for k := range entries {
-				delete(entries, k)
-				c.totalEntries--
-				evicted = true
-				break
+		s := &c.shards[(start+i)&c.shardMask]
+		s.mu.Lock()
+		removed := 0
+		for tk, entries := range s.entries {
+			for k, entry := range entries {
+				if entry.Expired() {
+					delete(entries, k)
+					removed++
+				}
 			}
 			if len(entries) == 0 {
-				delete(c.entries, tk)
-			}
-			if evicted {
-				break
+				delete(s.entries, tk)
 			}
 		}
-		if !evicted {
+		if removed > 0 {
+			s.entries, s.peak = compactStringMap(s.entries, s.peak)
+			c.totalEntries.Add(-int64(removed))
+		}
+		s.mu.Unlock()
+	}
+
+	for c.totalEntries.Load() > limit {
+		evictedAny := false
+		for i := range nShards {
+			if c.totalEntries.Load() <= limit {
+				return
+			}
+			s := &c.shards[(start+i)&c.shardMask]
+			s.mu.Lock()
+			for tk, entries := range s.entries {
+				for k := range entries {
+					delete(entries, k)
+					c.totalEntries.Add(-1)
+					evictedAny = true
+					break
+				}
+				if len(entries) == 0 {
+					delete(s.entries, tk)
+				}
+				if evictedAny {
+					break
+				}
+			}
+			if len(s.entries) == 0 {
+				s.entries = nil
+				s.peak = 0
+			}
+			s.mu.Unlock()
+		}
+		if !evictedAny {
 			break
 		}
 	}
@@ -98,74 +139,147 @@ func (c *TypedCache[T]) SetTypeWithTTL(key, typeKey string, value T, ttl time.Du
 }
 
 func (c *TypedCache[T]) SetTypeWithExpirable(key, typeKey string, value T, exp Expirable) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.ensureCapacityLocked(key, typeKey)
-	cache, exists := c.entries[key]
+	s := c.shardFor(key)
+	s.mu.Lock()
+	if s.entries == nil {
+		s.entries = make(map[string]map[string]*CacheEntry[T])
+	}
+	sub, exists := s.entries[key]
 	if !exists {
-		cache = make(map[string]*CacheEntry[T])
-		c.entries[key] = cache
+		sub = make(map[string]*CacheEntry[T])
+		s.entries[key] = sub
+		if len(s.entries) > s.peak {
+			s.peak = len(s.entries)
+		}
 	}
-	if _, existed := cache[typeKey]; !existed {
-		c.totalEntries++
-	}
-	cache[typeKey] = &CacheEntry[T]{
+	_, existed := sub[typeKey]
+	sub[typeKey] = &CacheEntry[T]{
 		data:      value,
 		Expirable: exp,
 	}
+	if !existed {
+		c.totalEntries.Add(1)
+	}
+	s.mu.Unlock()
+
+	if limit := c.maxEntries.Load(); limit > 0 && c.totalEntries.Load() > limit {
+		c.enforceLimit(limit)
+	}
+	NotifyActivity()
 }
 
 func (c *TypedCache[T]) GetType(key, typeKey string) (T, bool) {
-	c.mu.RLock()
-	cache, exists := c.entries[key]
-	if !exists {
-		c.mu.RUnlock()
-		return *new(T), false
+	var zero T
+	if c.totalEntries.Load() <= 0 {
+		return zero, false
 	}
-	entry, exists := cache[typeKey]
+	s := c.shardFor(key)
+	s.mu.RLock()
+	sub, exists := s.entries[key]
 	if !exists {
-		c.mu.RUnlock()
-		return *new(T), false
+		s.mu.RUnlock()
+		return zero, false
+	}
+	entry, exists := sub[typeKey]
+	if !exists {
+		s.mu.RUnlock()
+		return zero, false
 	}
 	expired := entry.Expired()
-	c.mu.RUnlock()
+	s.mu.RUnlock()
 
 	if !expired {
 		return entry.data, true
 	}
 
-	c.mu.Lock()
-	if cur, ok := c.entries[key]; ok && cur[typeKey] == entry {
+	s.mu.Lock()
+	if cur, ok := s.entries[key]; ok && cur[typeKey] == entry {
 		delete(cur, typeKey)
-		c.totalEntries--
 		if len(cur) == 0 {
-			delete(c.entries, key)
+			delete(s.entries, key)
+			if len(s.entries) == 0 {
+				s.entries = nil
+				s.peak = 0
+			}
 		}
-		c.mu.Unlock()
-		return *new(T), false
+		c.totalEntries.Add(-1)
 	}
-	c.mu.Unlock()
-	return *new(T), false
+	s.mu.Unlock()
+	return zero, false
 }
 
 func (c *TypedCache[T]) DeleteKey(key string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if entries, ok := c.entries[key]; ok {
-		c.totalEntries -= len(entries)
-		delete(c.entries, key)
+	if c.totalEntries.Load() <= 0 {
+		return
 	}
+	s := c.shardFor(key)
+	s.mu.Lock()
+	if entries, ok := s.entries[key]; ok {
+		removed := len(entries)
+		delete(s.entries, key)
+		if len(s.entries) == 0 {
+			s.entries = nil
+			s.peak = 0
+		}
+		c.totalEntries.Add(-int64(removed))
+	}
+	s.mu.Unlock()
 }
 
 func (c *TypedCache[T]) Clear() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.entries = make(map[string]map[string]*CacheEntry[T])
-	c.totalEntries = 0
+	if c.totalEntries.Load() <= 0 {
+		return
+	}
+	for i := range c.shards {
+		s := &c.shards[i]
+		s.mu.Lock()
+		s.entries = nil
+		s.peak = 0
+		s.mu.Unlock()
+	}
+	c.totalEntries.Store(0)
 }
 
 func (c *TypedCache[T]) GC() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.evictExpiredLocked()
+	c.gcManaged()
+}
+
+func (c *TypedCache[T]) gcManaged() (live, evicted int) {
+	if c.totalEntries.Load() <= 0 {
+		return 0, 0
+	}
+	for i := range c.shards {
+		s := &c.shards[i]
+		s.mu.Lock()
+		if len(s.entries) == 0 {
+			s.entries = nil
+			s.peak = 0
+			s.mu.Unlock()
+			continue
+		}
+		removed := 0
+		shardLive := 0
+		for tk, entries := range s.entries {
+			for key, entry := range entries {
+				if entry.Expired() {
+					delete(entries, key)
+					removed++
+				}
+			}
+			if len(entries) == 0 {
+				delete(s.entries, tk)
+			} else {
+				shardLive += len(entries)
+			}
+		}
+		s.entries, s.peak = compactStringMap(s.entries, s.peak)
+		s.mu.Unlock()
+
+		if removed > 0 {
+			c.totalEntries.Add(-int64(removed))
+			evicted += removed
+		}
+		live += shardLive
+	}
+	return live, evicted
 }

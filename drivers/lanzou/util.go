@@ -292,45 +292,67 @@ func (d *LanZou) getFileShareUrlByID(fileID string) (*FileShare, error) {
 */
 
 // 判断类容
-var isFileReg = regexp.MustCompile(`class="fileinfo"|id="file"|文件描述`)
-var isFolderReg = regexp.MustCompile(`id="infos"`)
+var isFileReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`class="fileinfo"|id="file"|文件描述`)
+})
+var isFolderReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`id="infos"`)
+})
 
 // 获取文件文件夹基础信息
 
 // 获取文件名称
-var nameFindReg = regexp.MustCompile(`<title>(.+?) - 蓝奏云</title>|id="filenajax">(.+?)</div>|var filename = '(.+?)';|<div style="font-size.+?>([^<>].+?)</div>|<div class="filethetext".+?>([^<>]+?)</div>`)
+var nameFindReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`<title>(.+?) - 蓝奏云</title>|id="filenajax">(.+?)</div>|var filename = '(.+?)';|<div style="font-size.+?>([^<>].+?)</div>|<div class="filethetext".+?>([^<>]+?)</div>`)
+})
 
 // 获取文件大小
-var sizeFindReg = regexp.MustCompile(`(?i)大小\W*([0-9.]+\s*[bkm]+)`)
+var sizeFindReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)大小\W*([0-9.]+\s*[bkm]+)`)
+})
 
 // 获取文件时间
-var timeFindReg = regexp.MustCompile(`\d+\s*[秒天分小][钟时]?前|[昨前]天|\d{4}-\d{2}-\d{2}`)
+var timeFindReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\d+\s*[秒天分小][钟时]?前|[昨前]天|\d{4}-\d{2}-\d{2}`)
+})
 
 // 查找分享文件夹子文件夹ID和名称
-var findSubFolderReg = regexp.MustCompile(`(?i)(?:folderlink|mbxfolder).+href="/(.+?)"(?:.+filename")?>(.+?)<`)
+var findSubFolderReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:folderlink|mbxfolder).+href="/(.+?)"(?:.+filename")?>(.+?)<`)
+})
 
 // 获取下载页面链接
-var findDownPageParamReg = regexp.MustCompile(`<iframe.*?src="(.+?)"`)
+var findDownPageParamReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`<iframe.*?src="(.+?)"`)
+})
 
 // 获取文件ID
-var findFileIDReg = regexp.MustCompile(`'/ajax(?:file|m)\.php\?file=(\d+)'`)
+var findFileIDReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`'/ajax(?:file|m)\.php\?file=(\d+)'`)
+})
 
 // 2026-10 改版：文件页将下载参数移入 /fn? 内页，接口变为 apifile 绝对地址并携带签名
 var (
-	fnDomainReg   = regexp.MustCompile(`var\s+domain[12]\s*=\s*'([^']*(?:ajaxfile|ajaxm)\.php\?file=(\d+)[^']*)'`)
-	fnSignReg     = regexp.MustCompile(`var\s+wp_sign\s*=\s*'([^']*)'`)
-	fnAjaxDataReg = regexp.MustCompile(`var\s+ajaxdata\s*=\s*'([^']*)'`)
+	fnDomainReg = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`var\s+domain[12]\s*=\s*'([^']*(?:ajaxfile|ajaxm)\.php\?file=(\d+)[^']*)'`)
+	})
+	fnSignReg = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`var\s+wp_sign\s*=\s*'([^']*)'`)
+	})
+	fnAjaxDataReg = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`var\s+ajaxdata\s*=\s*'([^']*)'`)
+	})
 )
 
 // parseFnPage 从改版后的 /fn? 内页提取下载接口地址与签名表单
 // 对应页面 JS：POST domain1 {'action':'downprocess','websignkey':ajaxdata,'signs':ajaxdata,'sign':wp_sign,'websign':'2','kd':kdns,'ves':1}
 func parseFnPage(pageData string) (string, map[string]string, error) {
-	matches := fnDomainReg.FindStringSubmatch(pageData)
+	matches := fnDomainReg().FindStringSubmatch(pageData)
 	if len(matches) < 3 {
 		return "", nil, fmt.Errorf("not find fn ajax url")
 	}
-	sign := fnSignReg.FindStringSubmatch(pageData)
-	ajaxdata := fnAjaxDataReg.FindStringSubmatch(pageData)
+	sign := fnSignReg().FindStringSubmatch(pageData)
+	ajaxdata := fnAjaxDataReg().FindStringSubmatch(pageData)
 	if len(sign) < 2 || len(ajaxdata) < 2 {
 		return "", nil, fmt.Errorf("not find fn sign")
 	}
@@ -390,7 +412,7 @@ func (d *LanZou) GetFileOrFolderByShareUrl(shareID, pwd string) ([]model.Obj, er
 		return nil, err
 	}
 
-	if !isFileReg.MatchString(pageData) {
+	if !isFileReg().MatchString(pageData) {
 		files, err := d.getFolderByShareUrl(pwd, pageData)
 		if err != nil {
 			return nil, err
@@ -442,7 +464,7 @@ func (d *LanZou) getFilesByShareUrl(shareID, pwd string, sharePageData string) (
 		}
 		param["p"] = pwd
 
-		matches := findFileIDReg.FindStringSubmatch(sharePageData)
+		matches := findFileIDReg().FindStringSubmatch(sharePageData)
 		if len(matches) < 2 {
 			return nil, fmt.Errorf("not find file id")
 		}
@@ -457,7 +479,7 @@ func (d *LanZou) getFilesByShareUrl(shareID, pwd string, sharePageData string) (
 		baseUrl = resp.GetBaseUrl()
 		downloadUrl = resp.GetDownloadUrl()
 	} else {
-		urlpaths := findDownPageParamReg.FindStringSubmatch(sharePageData)
+		urlpaths := findDownPageParamReg().FindStringSubmatch(sharePageData)
 		if len(urlpaths) != 2 {
 			log.Errorf("lanzou: err => not find file page param ,data => %s\n", sharePageData)
 			return nil, fmt.Errorf("not find file page param")
@@ -469,7 +491,7 @@ func (d *LanZou) getFilesByShareUrl(shareID, pwd string, sharePageData string) (
 		nextPageData := RemoveNotes(string(data))
 
 		var resp FileShareInfoAndUrlResp[int]
-		matches := findFileIDReg.FindStringSubmatch(nextPageData)
+		matches := findFileIDReg().FindStringSubmatch(nextPageData)
 		if len(matches) >= 2 {
 			// 旧版结构：相对路径 /ajaxm.php?file=N
 			param, err = htmlJsonToMap(nextPageData)
@@ -490,7 +512,7 @@ func (d *LanZou) getFilesByShareUrl(shareID, pwd string, sharePageData string) (
 		baseUrl = resp.GetBaseUrl()
 		downloadUrl = resp.GetDownloadUrl()
 
-		names := nameFindReg.FindStringSubmatch(sharePageData)
+		names := nameFindReg().FindStringSubmatch(sharePageData)
 		if len(names) > 1 {
 			for _, name := range names[1:] {
 				if name != "" {
@@ -501,12 +523,12 @@ func (d *LanZou) getFilesByShareUrl(shareID, pwd string, sharePageData string) (
 		}
 	}
 
-	sizes := sizeFindReg.FindStringSubmatch(sharePageData)
+	sizes := sizeFindReg().FindStringSubmatch(sharePageData)
 	if len(sizes) == 2 {
 		file.Size = sizes[1]
 	}
 	file.ID = shareID
-	file.Time = timeFindReg.FindString(sharePageData)
+	file.Time = timeFindReg().FindString(sharePageData)
 
 	// 重定向获取真实链接
 	var (
@@ -621,7 +643,7 @@ func (d *LanZou) getFolderByShareUrl(pwd string, sharePageData string) ([]FileOr
 
 	files := make([]FileOrFolderByShareUrl, 0)
 	// vip获取文件夹
-	folders := findSubFolderReg.FindAllStringSubmatch(sharePageData, -1)
+	folders := findSubFolderReg().FindAllStringSubmatch(sharePageData, -1)
 	for _, folder := range folders {
 		if len(folder) == 3 {
 			files = append(files, FileOrFolderByShareUrl{

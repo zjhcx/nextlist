@@ -212,9 +212,15 @@ func (hc *HybridCache) CopyFromN(src io.Reader, n int64) (written int64, err err
 func NewHybridCache(blockSize, maxMemorySize uint64) (hc *HybridCache, err error) {
 	if conf.MinFreeMemory > 0 {
 		// 策略1: Go自动内存管理
-		if maxMemorySize <= conf.AutoMemoryLimit {
-			if maxMemorySize == 0 || mem.MemoryGrowCheck(maxMemorySize) == nil {
-				return &HybridCache{backingStore: &BufferStore{}, blockSize: blockSize}, nil
+		if conf.AutoMemoryLimit > 0 && maxMemorySize > 0 && maxMemorySize <= conf.AutoMemoryLimit {
+			if mem.MemoryGrowCheck(maxMemorySize) == nil {
+				return &HybridCache{
+					backingStore: &BufferStore{
+						reserved:  int64(maxMemorySize),
+						growCheck: mem.MemoryGrowCheck,
+					},
+					blockSize: blockSize,
+				}, nil
 			}
 		}
 

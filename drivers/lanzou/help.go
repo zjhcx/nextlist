@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -15,13 +16,15 @@ import (
 const DAY time.Duration = 84600000000000
 
 // 解析时间
-var timeSplitReg = regexp.MustCompile("([0-9.]*)\\s*([\u4e00-\u9fa5]+)")
+var timeSplitReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile("([0-9.]*)\\s*([\u4e00-\u9fa5]+)")
+})
 
 // 如果解析失败,则返回当前时间
 func MustParseTime(str string) time.Time {
 	lastOpTime, err := time.ParseInLocation("2006-01-02 -07", str+" +08", time.Local)
 	if err != nil {
-		strs := timeSplitReg.FindStringSubmatch(str)
+		strs := timeSplitReg().FindStringSubmatch(str)
 		lastOpTime = time.Now()
 		if len(strs) == 3 {
 			i, _ := strconv.ParseInt(strs[1], 10, 64)
@@ -46,11 +49,13 @@ func MustParseTime(str string) time.Time {
 }
 
 // 解析大小
-var sizeSplitReg = regexp.MustCompile(`(?i)([0-9.]+)\s*([bkm]+)`)
+var sizeSplitReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)([0-9.]+)\s*([bkm]+)`)
+})
 
 // 解析失败返回0
 func SizeStrToInt64(size string) int64 {
-	strs := sizeSplitReg.FindStringSubmatch(size)
+	strs := sizeSplitReg().FindStringSubmatch(size)
 	if len(strs) < 3 {
 		return 0
 	}
@@ -67,9 +72,13 @@ func SizeStrToInt64(size string) int64 {
 	return 0
 }
 
+var removeNotesReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`<!--.*?-->|[^:]//.*|/\*.*?\*/`)
+})
+
 // 移除注释
 func RemoveNotes(html string) string {
-	return regexp.MustCompile(`<!--.*?-->|[^:]//.*|/\*.*?\*/`).ReplaceAllStringFunc(html, func(b string) string {
+	return removeNotesReg().ReplaceAllStringFunc(html, func(b string) string {
 		if b[1:3] == "//" {
 			return b[:1]
 		}
@@ -117,12 +126,14 @@ func RemoveJSComment(data string) string {
 	return result.String()
 }
 
-var findAcwScV2Reg = regexp.MustCompile(`arg1='([0-9A-Z]+)'`)
+var findAcwScV2Reg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`arg1='([0-9A-Z]+)'`)
+})
 
 // 在页面被过多访问或其他情况下，有时候会先返回一个加密的页面，其执行计算出一个acw_sc__v2后放入页面后再重新访问页面才能获得正常页面
 // 若该页面进行了js加密，则进行解密，计算acw_sc__v2，并加入cookie
 func CalcAcwScV2(htmlContent string) (string, error) {
-	matches := findAcwScV2Reg.FindStringSubmatch(htmlContent)
+	matches := findAcwScV2Reg().FindStringSubmatch(htmlContent)
 	if len(matches) != 2 {
 		return "", errors.New("无法匹配到 arg1 参数")
 	}
@@ -165,8 +176,12 @@ func hexXor(hex1, hex2 string) (string, error) {
 	return hex.EncodeToString(resultBytes), nil
 }
 
-var findDataReg = regexp.MustCompile(`data[:\s]+({[^}]+})`)    // 查找json
-var findKVReg = regexp.MustCompile(`'(.+?)':('?([^' },]*)'?)`) // 拆分kv
+var findDataReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`data[:\s]+({[^}]+})`) // 查找json
+})
+var findKVReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`'(.+?)':('?([^' },]*)'?)`) // 拆分kv
+})
 
 // 根据key查询js变量
 func findJSVarFunc(key, data string) string {
@@ -183,17 +198,21 @@ func findJSVarFunc(key, data string) string {
 	return matches[len(matches)-1][1]
 }
 
-var findFunction = regexp.MustCompile(`(?ims)^function[^{]+`)
-var findFunctionAll = regexp.MustCompile(`(?is)function[^{]+`)
+var findFunction = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?ims)^function[^{]+`)
+})
+var findFunctionAll = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?is)function[^{]+`)
+})
 
 // 查找所有方法位置
 func findJSFunctionIndex(data string, all bool) [][2]int {
-	findFunction := findFunction
+	fnReg := findFunction()
 	if all {
-		findFunction = findFunctionAll
+		fnReg = findFunctionAll()
 	}
 
-	indexs := findFunction.FindAllStringIndex(data, -1)
+	indexs := fnReg.FindAllStringIndex(data, -1)
 	fIndexs := make([][2]int, 0, len(indexs))
 
 	for _, index := range indexs {
@@ -247,7 +266,7 @@ func getJSFunctionByName(html string, name string) (string, error) {
 
 // 解析html中的JSON,选择最长的数据
 func htmlJsonToMap2(html string) (map[string]string, error) {
-	datas := findDataReg.FindAllStringSubmatch(html, -1)
+	datas := findDataReg().FindAllStringSubmatch(html, -1)
 	var sData string
 	for _, data := range datas {
 		if len(datas) > 0 && len(data[1]) > len(sData) {
@@ -262,7 +281,7 @@ func htmlJsonToMap2(html string) (map[string]string, error) {
 
 // 解析html中的JSON
 func htmlJsonToMap(html string) (map[string]string, error) {
-	datas := findDataReg.FindStringSubmatch(html)
+	datas := findDataReg().FindStringSubmatch(html)
 	if len(datas) != 2 {
 		return nil, fmt.Errorf("not find data")
 	}
@@ -271,7 +290,7 @@ func htmlJsonToMap(html string) (map[string]string, error) {
 
 func jsonToMap(data, html string) map[string]string {
 	var param = make(map[string]string)
-	kvs := findKVReg.FindAllStringSubmatch(data, -1)
+	kvs := findKVReg().FindAllStringSubmatch(data, -1)
 	for _, kv := range kvs {
 		k, v := kv[1], kv[3]
 		if v == "" || strings.Contains(kv[2], "'") || IsNumber(kv[2]) {
@@ -292,11 +311,13 @@ func IsNumber(str string) bool {
 	return true
 }
 
-var findFromReg = regexp.MustCompile(`data : '(.+?)'`) // 查找from字符串
+var findFromReg = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`data : '(.+?)'`) // 查找from字符串
+})
 
 // 解析html中的form
 func htmlFormToMap(html string) (map[string]string, error) {
-	forms := findFromReg.FindStringSubmatch(html)
+	forms := findFromReg().FindStringSubmatch(html)
 	if len(forms) != 2 {
 		return nil, fmt.Errorf("not find file sign")
 	}
@@ -312,10 +333,12 @@ func formToMap(from string) map[string]string {
 	return param
 }
 
-var regExpirationTime = regexp.MustCompile(`e=(\d+)`)
+var regExpirationTime = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`e=(\d+)`)
+})
 
 func GetExpirationTime(url string) (etime time.Duration) {
-	exps := regExpirationTime.FindStringSubmatch(url)
+	exps := regExpirationTime().FindStringSubmatch(url)
 	if len(exps) < 2 {
 		return
 	}

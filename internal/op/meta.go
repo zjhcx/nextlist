@@ -9,17 +9,27 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/cache"
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/singleflight"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
-	"github.com/OpenListTeam/go-cache"
 	"gorm.io/gorm"
 )
 
-var metaCache = cache.NewMemCache(cache.WithShards[*model.Meta](max(2, conf.ActiveRuntimeProfile().CPUCores*2)))
+var metaCache = func() *cache.MemCache[*model.Meta] {
+	p := conf.ActiveRuntimeProfile()
+	c := cache.NewMemCache(
+		cache.WithShards[*model.Meta](p.CacheShards),
+		cache.WithMaxEntries[*model.Meta](max(64, p.ObjMetaCacheEntries)),
+	)
+	cache.RegisterRebalance(func(rp conf.RuntimeProfile) {
+		c.SetMaxEntries(max(64, rp.ObjMetaCacheEntries))
+	})
+	return c
+}()
 var metaSnapshotMu sync.RWMutex
 var metaSnapshot map[string]*model.Meta // nil values mark ambiguous folded paths
 var metaG singleflight.Group[*model.Meta]

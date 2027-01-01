@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 
@@ -12,19 +13,29 @@ import (
 
 type DriverConstructor func() driver.Driver
 
-var driverMap = map[string]DriverConstructor{}
-var driverInfoMap = map[string]driver.Info{}
+var (
+	driverMu        sync.RWMutex
+	driverMap       = map[string]DriverConstructor{}
+	driverInfoMap   map[string]driver.Info
+	driverInfoAllOK bool
+)
 
-func RegisterDriver(driver DriverConstructor) {
-	// log.Infof("register driver: [%s]", config.Name)
-	tempDriver := driver()
+func RegisterDriver(driverCtor DriverConstructor) {
+	tempDriver := driverCtor()
 	tempConfig := tempDriver.Config()
-	registerDriverItems(tempConfig, tempDriver.GetAddition())
-	driverMap[tempConfig.Name] = driver
+	driverMu.Lock()
+	driverMap[tempConfig.Name] = driverCtor
+	if driverInfoMap != nil {
+		delete(driverInfoMap, tempConfig.Name)
+		driverInfoAllOK = false
+	}
+	driverMu.Unlock()
 }
 
 func GetDriver(name string) (DriverConstructor, error) {
+	driverMu.RLock()
 	n, ok := driverMap[name]
+	driverMu.RUnlock()
 	if !ok {
 		return nil, fmt.Errorf("no driver named: %s", name)
 	}
@@ -32,30 +43,77 @@ func GetDriver(name string) (DriverConstructor, error) {
 }
 
 func GetDriverNames() []string {
-	var driverNames []string
-	for k := range driverInfoMap {
+	driverMu.RLock()
+	defer driverMu.RUnlock()
+	driverNames := make([]string, 0, len(driverMap))
+	for k := range driverMap {
 		driverNames = append(driverNames, k)
 	}
 	return driverNames
 }
 
-func GetDriverInfoMap() map[string]driver.Info {
-	return driverInfoMap
-}
-
-func registerDriverItems(config driver.Config, addition driver.Additional) {
-	// log.Debugf("addition of %s: %+v", config.Name, addition)
-	tAddition := reflect.TypeOf(addition)
+func buildDriverInfo(ctor DriverConstructor) driver.Info {
+	tempDriver := ctor()
+	cfg := tempDriver.Config()
+	tAddition := reflect.TypeOf(tempDriver.GetAddition())
 	for tAddition.Kind() == reflect.Pointer {
 		tAddition = tAddition.Elem()
 	}
-	mainItems := getMainItems(config)
-	additionalItems := getAdditionalItems(tAddition, config.DefaultRoot)
-	driverInfoMap[config.Name] = driver.Info{
-		Common:     mainItems,
-		Additional: additionalItems,
-		Config:     config,
+	return driver.Info{
+		Common:     getMainItems(cfg),
+		Additional: getAdditionalItems(tAddition, cfg.DefaultRoot),
+		Config:     cfg,
 	}
+}
+
+func GetDriverInfo(name string) (driver.Info, bool) {
+	driverMu.RLock()
+	if driverInfoMap != nil {
+		if info, ok := driverInfoMap[name]; ok {
+			driverMu.RUnlock()
+			return info, true
+		}
+	}
+	ctor, ok := driverMap[name]
+	driverMu.RUnlock()
+	if !ok {
+		return driver.Info{}, false
+	}
+
+	info := buildDriverInfo(ctor)
+	driverMu.Lock()
+	if driverInfoMap == nil {
+		driverInfoMap = make(map[string]driver.Info, 4)
+	}
+	driverInfoMap[name] = info
+	driverMu.Unlock()
+	return info, true
+}
+
+func GetDriverInfoMap() map[string]driver.Info {
+	driverMu.RLock()
+	if driverInfoAllOK && driverInfoMap != nil {
+		res := driverInfoMap
+		driverMu.RUnlock()
+		return res
+	}
+	driverMu.RUnlock()
+
+	driverMu.Lock()
+	defer driverMu.Unlock()
+	if driverInfoAllOK && driverInfoMap != nil {
+		return driverInfoMap
+	}
+	if driverInfoMap == nil {
+		driverInfoMap = make(map[string]driver.Info, len(driverMap))
+	}
+	for name, ctor := range driverMap {
+		if _, exists := driverInfoMap[name]; !exists {
+			driverInfoMap[name] = buildDriverInfo(ctor)
+		}
+	}
+	driverInfoAllOK = true
+	return driverInfoMap
 }
 
 func getMainItems(config driver.Config) []driver.Item {

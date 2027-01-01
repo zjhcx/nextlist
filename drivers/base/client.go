@@ -52,7 +52,7 @@ func InitClient() {
 	net.SetRestyProxyIfConfigured(NoRedirectClient)
 
 	RestyClient = NewRestyClient()
-	HttpClient = net.NewHttpClient()
+	HttpClient = net.HttpClient()
 }
 
 func NewRestyClient() *resty.Client {

@@ -10,10 +10,11 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/cache"
+	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils/random"
-	"github.com/OpenListTeam/go-cache"
 	"github.com/go-webauthn/webauthn/webauthn"
 )
 
@@ -34,7 +35,13 @@ const (
 	GuestCannotGenerate2FA         = "Guest user can not generate 2FA code"
 )
 
-var LoginCache = cache.NewMemCache[int]()
+var LoginCache = func() *cache.MemCache[int] {
+	c := cache.NewMemCache[int](cache.WithMaxEntries[int](max(256, conf.ActiveRuntimeProfile().SessionCacheEntries*2)))
+	cache.RegisterRebalance(func(p conf.RuntimeProfile) {
+		c.SetMaxEntries(max(256, p.SessionCacheEntries*2))
+	})
+	return c
+}()
 
 var (
 	DefaultLockDuration   = time.Minute * 5

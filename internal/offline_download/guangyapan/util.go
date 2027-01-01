@@ -6,9 +6,9 @@ import (
 	"time"
 
 	guangyapandriver "github.com/OpenListTeam/OpenList/v4/drivers/guangyapan"
+	"github.com/OpenListTeam/OpenList/v4/internal/cache"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/pkg/singleflight"
-	"github.com/OpenListTeam/go-cache"
 )
 
 const (
@@ -20,7 +20,10 @@ const (
 	offlineStatusPartiallyCompleted = 5
 )
 
-var taskCache = cache.NewMemCache(cache.WithShards[[]guangyapandriver.OfflineTask](16))
+var taskCache = cache.NewMemCache(
+	cache.WithShards[[]guangyapandriver.OfflineTask](4),
+	cache.WithMaxEntries[[]guangyapandriver.OfflineTask](256),
+)
 var taskG singleflight.Group[[]guangyapandriver.OfflineTask]
 
 func (g *GuangYaPan) GetTasks(driver *guangyapandriver.GuangYaPan, taskID string) ([]guangyapandriver.OfflineTask, error) {

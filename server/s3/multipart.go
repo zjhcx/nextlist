@@ -88,6 +88,7 @@ func (b *s3Backend) CreateMultipartUpload(ctx context.Context, bucket, object st
 	}
 
 	b.uploads.Store(uploadID, state)
+	b.ensureReaperRunning()
 	log.Debugf("s3 multipart: created upload %s for %s/%s", uploadID, bucket, object)
 	return uploadID, nil
 }
@@ -314,19 +315,47 @@ func reapInterval(ttl time.Duration) time.Duration {
 	return d
 }
 
-// startReaper removes leftover part directories from a previous process crash
-// and then launches a background goroutine that periodically reclaims uploads
-// inactive for longer than the TTL. The goroutine runs for the lifetime of the
-// process; NewServer is called once at startup, so there is one reaper per
-// backend instance.
+func (b *s3Backend) hasUploads() bool {
+	found := false
+	b.uploads.Range(func(_, _ any) bool {
+		found = true
+		return false
+	})
+	return found
+}
+
+// startReaper removes leftover part directories from a previous process crash.
+// The periodic reaper ticker is started lazily on CreateMultipartUpload and
+// exits automatically once active multipart uploads drain to zero.
 func (b *s3Backend) startReaper() {
 	b.cleanupStaleDirs(time.Now(), multipartTTL())
+	if b.hasUploads() {
+		b.ensureReaperRunning()
+	}
+}
+
+func (b *s3Backend) ensureReaperRunning() {
+	b.reaperMu.Lock()
+	if b.reaperRunning {
+		b.reaperMu.Unlock()
+		return
+	}
+	b.reaperRunning = true
+	b.reaperMu.Unlock()
+
 	interval := reapInterval(multipartTTL())
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for now := range ticker.C {
 			b.reapExpired(now, multipartTTL())
+			b.reaperMu.Lock()
+			if !b.hasUploads() {
+				b.reaperRunning = false
+				b.reaperMu.Unlock()
+				return
+			}
+			b.reaperMu.Unlock()
 		}
 	}()
 }
