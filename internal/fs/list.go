@@ -26,6 +26,31 @@ func list(ctx context.Context, path string, args *ListArgs) ([]model.Obj, error)
 		return nil, errs.Wrap(err, "failed get storage")
 	}
 
+	hide := whetherHide(user, meta, path)
+	if storage != nil && len(virtualFiles) == 0 && !hide {
+		deduped, hasDirs, err := op.ListDeduplicated(ctx, storage, actualPath, model.ListArgs{
+			ReqPath:            path,
+			Refresh:            args.Refresh,
+			WithStorageDetails: args.WithStorageDetails,
+		})
+		if err != nil {
+			if !args.NoLog {
+				log.Errorf("fs/list: %+v", err)
+			}
+			return nil, errs.Wrap(err, "failed get objs")
+		}
+		if len(deduped) == 0 {
+			return nil, nil
+		}
+		if user == nil || (!common.ReadRestricted(user, meta) && (!hasDirs || !op.HasReadRestrictedMetas())) {
+			if args.ReadOnly {
+				return deduped, nil
+			}
+			return slices.Clone(deduped), nil
+		}
+		return filterReadableObjs(slices.Clone(deduped), user, path, meta)
+	}
+
 	var _objs []model.Obj
 	if storage != nil {
 		_objs, err = op.List(ctx, storage, actualPath, model.ListArgs{
@@ -44,7 +69,7 @@ func list(ctx context.Context, path string, args *ListArgs) ([]model.Obj, error)
 	}
 
 	om := model.NewObjMerge()
-	if whetherHide(user, meta, path) {
+	if hide {
 		om.InitHideReg(meta.Hide)
 	}
 	objs := om.Merge(_objs, virtualFiles...)

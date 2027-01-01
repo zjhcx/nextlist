@@ -7,9 +7,10 @@ import (
 )
 
 type typedShard[T any] struct {
-	mu      sync.RWMutex
-	entries map[string]map[string]*CacheEntry[T]
-	peak    int
+	mu       sync.RWMutex
+	entries  map[string]map[string]keyedEntry[T]
+	peak     int
+	writeSeq uint64
 }
 
 type TypedCache[T any] struct {
@@ -69,6 +70,7 @@ func (c *TypedCache[T]) enforceLimit(limit int64) {
 	if limit <= 0 || c.totalEntries.Load() <= limit {
 		return
 	}
+	nowNano := time.Now().UnixNano()
 	nShards := uint64(len(c.shards))
 	start := c.evictCursor.Add(1)
 	for i := range nShards {
@@ -80,7 +82,7 @@ func (c *TypedCache[T]) enforceLimit(limit int64) {
 		removed := 0
 		for tk, entries := range s.entries {
 			for k, entry := range entries {
-				if entry.Expired() {
+				if entry.expired(nowNano) {
 					delete(entries, k)
 					removed++
 				}
@@ -131,31 +133,42 @@ func (c *TypedCache[T]) enforceLimit(limit int64) {
 }
 
 func (c *TypedCache[T]) SetType(key, typeKey string, value T) {
-	c.SetTypeWithExpirable(key, typeKey, value, ExpirationTime(time.Now().Add(c.ttl)))
+	c.setTypeInternal(key, typeKey, value, time.Now().Add(c.ttl).UnixNano(), nil)
 }
 
 func (c *TypedCache[T]) SetTypeWithTTL(key, typeKey string, value T, ttl time.Duration) {
-	c.SetTypeWithExpirable(key, typeKey, value, ExpirationTime(time.Now().Add(ttl)))
+	c.setTypeInternal(key, typeKey, value, time.Now().Add(ttl).UnixNano(), nil)
 }
 
 func (c *TypedCache[T]) SetTypeWithExpirable(key, typeKey string, value T, exp Expirable) {
+	if et, ok := exp.(ExpirationTime); ok {
+		c.setTypeInternal(key, typeKey, value, time.Time(et).UnixNano(), nil)
+		return
+	}
+	c.setTypeInternal(key, typeKey, value, 0, exp)
+}
+
+func (c *TypedCache[T]) setTypeInternal(key, typeKey string, value T, expiresAtNano int64, exp Expirable) {
 	s := c.shardFor(key)
 	s.mu.Lock()
 	if s.entries == nil {
-		s.entries = make(map[string]map[string]*CacheEntry[T])
+		s.entries = make(map[string]map[string]keyedEntry[T])
 	}
 	sub, exists := s.entries[key]
 	if !exists {
-		sub = make(map[string]*CacheEntry[T])
+		sub = make(map[string]keyedEntry[T], 1)
 		s.entries[key] = sub
 		if len(s.entries) > s.peak {
 			s.peak = len(s.entries)
 		}
 	}
+	s.writeSeq++
 	_, existed := sub[typeKey]
-	sub[typeKey] = &CacheEntry[T]{
-		data:      value,
-		Expirable: exp,
+	sub[typeKey] = keyedEntry[T]{
+		data:          value,
+		expiresAtNano: expiresAtNano,
+		exp:           exp,
+		seq:           s.writeSeq,
 	}
 	if !existed {
 		c.totalEntries.Add(1)
@@ -173,6 +186,7 @@ func (c *TypedCache[T]) GetType(key, typeKey string) (T, bool) {
 	if c.totalEntries.Load() <= 0 {
 		return zero, false
 	}
+	nowNano := time.Now().UnixNano()
 	s := c.shardFor(key)
 	s.mu.RLock()
 	sub, exists := s.entries[key]
@@ -185,7 +199,7 @@ func (c *TypedCache[T]) GetType(key, typeKey string) (T, bool) {
 		s.mu.RUnlock()
 		return zero, false
 	}
-	expired := entry.Expired()
+	expired := entry.expired(nowNano)
 	s.mu.RUnlock()
 
 	if !expired {
@@ -193,16 +207,18 @@ func (c *TypedCache[T]) GetType(key, typeKey string) (T, bool) {
 	}
 
 	s.mu.Lock()
-	if cur, ok := s.entries[key]; ok && cur[typeKey] == entry {
-		delete(cur, typeKey)
-		if len(cur) == 0 {
-			delete(s.entries, key)
-			if len(s.entries) == 0 {
-				s.entries = nil
-				s.peak = 0
+	if cur, ok := s.entries[key]; ok {
+		if curEntry, has := cur[typeKey]; has && curEntry.seq == entry.seq {
+			delete(cur, typeKey)
+			if len(cur) == 0 {
+				delete(s.entries, key)
+				if len(s.entries) == 0 {
+					s.entries = nil
+					s.peak = 0
+				}
 			}
+			c.totalEntries.Add(-1)
 		}
-		c.totalEntries.Add(-1)
 	}
 	s.mu.Unlock()
 	return zero, false
@@ -248,6 +264,7 @@ func (c *TypedCache[T]) gcManaged() (live, evicted int) {
 	if c.totalEntries.Load() <= 0 {
 		return 0, 0
 	}
+	nowNano := time.Now().UnixNano()
 	for i := range c.shards {
 		s := &c.shards[i]
 		s.mu.Lock()
@@ -260,9 +277,9 @@ func (c *TypedCache[T]) gcManaged() (live, evicted int) {
 		removed := 0
 		shardLive := 0
 		for tk, entries := range s.entries {
-			for key, entry := range entries {
-				if entry.Expired() {
-					delete(entries, key)
+			for k, entry := range entries {
+				if entry.expired(nowNano) {
+					delete(entries, k)
 					removed++
 				}
 			}

@@ -46,7 +46,7 @@ func GetMetasByPaths(paths []string) (map[string]*model.Meta, error) {
 
 func GetAllMetas() ([]model.Meta, error) {
 	var metas []model.Meta
-	if err := db.Find(&metas).Error; err != nil {
+	if err := db.Model(&model.Meta{}).Find(&metas).Error; err != nil {
 		return nil, errs.Wrapf(err, "failed get all metas")
 	}
 	return metas, nil

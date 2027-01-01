@@ -22,6 +22,15 @@ func (w *bufferedResponseWriter) Header() http.Header {
 	return w.header
 }
 
+func (w *bufferedResponseWriter) Grow(n int) {
+	if n <= 0 || cap(w.data)-len(w.data) >= n {
+		return
+	}
+	next := make([]byte, len(w.data), len(w.data)+n)
+	copy(next, w.data)
+	w.data = next
+}
+
 func (w *bufferedResponseWriter) Write(bytes []byte) (int, error) {
 	w.data = append(w.data, bytes...)
 	return len(bytes), nil

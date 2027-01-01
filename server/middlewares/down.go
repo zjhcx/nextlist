@@ -17,7 +17,7 @@ import (
 
 func PathParse(ctx context.Context, c *app.RequestContext) {
 	rawPath := parsePath(c.Param("path"))
-	ctx = common.ContentWithValues(ctx, conf.PathKey, rawPath)
+	ctx = context.WithValue(ctx, conf.PathKey, rawPath)
 	c.Next(ctx)
 }
 
@@ -29,7 +29,7 @@ func Down(verifyFunc func(string, string) error) app.HandlerFunc {
 			common.ErrorPage(c, err, 500, true)
 			return
 		}
-		ctx = common.ContentWithValues(ctx, conf.MetaKey, meta)
+		ctx = context.WithValue(ctx, conf.MetaKey, meta)
 		// verify sign
 		if needSign(meta, rawPath) {
 			s := c.Query("sign")

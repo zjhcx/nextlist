@@ -69,11 +69,26 @@ func (s HMACSign) Sign(data string, expire int64) string {
 	return string(out[:n])
 }
 
+// SignAppend appends the signature for data to dst without allocating a separate string.
+func (s HMACSign) SignAppend(dst []byte, data string, expire int64) []byte {
+	var out [hmacSHA256Base64Len + 21]byte
+	n := s.signInto(&out, "", data, expire)
+	return append(dst, out[:n]...)
+}
+
 // SignPath signs prefix+name without allocating the concatenated path string.
 func (s HMACSign) SignPath(prefix, name string, expire int64) string {
 	var out [hmacSHA256Base64Len + 21]byte
 	n := s.signInto(&out, prefix, name, expire)
 	return string(out[:n])
+}
+
+// SignPathAppend appends the signature for prefix+name to dst without allocating
+// either the concatenated path or an individual signature string.
+func (s HMACSign) SignPathAppend(dst []byte, prefix, name string, expire int64) []byte {
+	var out [hmacSHA256Base64Len + 21]byte
+	n := s.signInto(&out, prefix, name, expire)
+	return append(dst, out[:n]...)
 }
 
 func (s HMACSign) Verify(data, sign string) error {

@@ -32,10 +32,21 @@ func SignAt(data string, expireAt int64) string {
 	return getSigner().Sign(data, expireAt)
 }
 
+// SignAtAppend appends the signature for data to dst using a precomputed expiration unix timestamp.
+func SignAtAppend(dst []byte, data string, expireAt int64) []byte {
+	return getSigner().SignAppend(dst, data, expireAt)
+}
+
 // SignChildAt signs parentPrefix+name using a precomputed expiration unix timestamp
 // without allocating the concatenated child path string.
 func SignChildAt(parentPrefix, name string, expireAt int64) string {
 	return getSigner().SignPath(parentPrefix, name, expireAt)
+}
+
+// SignChildAtAppend appends the signature for parentPrefix+name to dst without
+// allocating either the child path or an individual signature string.
+func SignChildAtAppend(dst []byte, parentPrefix, name string, expireAt int64) []byte {
+	return getSigner().SignPathAppend(dst, parentPrefix, name, expireAt)
 }
 
 func Sign(data string) string {

@@ -162,18 +162,21 @@ func (r *storageRegistry) buildRoutingSnapshotLocked() *storageRoutingSnapshot {
 			continue
 		}
 		for pos := 0; pos < len(e.cleanMount); {
-			ancestorPrefix := e.cleanMount[:pos+1]
+			ancestorKey := "/"
+			if pos > 0 {
+				ancestorKey = e.cleanMount[:pos]
+			}
 			rest := e.cleanMount[pos+1:]
 			if rest == "" {
 				break
 			}
 			name, _, nested := strings.Cut(rest, "/")
-			dirIdx := virtualByPrefix[ancestorPrefix]
+			dirIdx := virtualByPrefix[ancestorKey]
 			if dirIdx == nil {
 				dirIdx = &virtualDirIndex{
 					byName: make(map[string]int),
 				}
-				virtualByPrefix[ancestorPrefix] = dirIdx
+				virtualByPrefix[ancestorKey] = dirIdx
 			}
 			i, found := dirIdx.byName[name]
 			if !found {
@@ -565,34 +568,60 @@ func getStoragesByPath(path string) []driver.Driver {
 // for example, there are: /a/b,/a/c,/a/d/e,/a/b.balance1,/av
 // GetStorageVirtualFilesByPath(/a) => b,c,d
 func GetStorageVirtualFilesByPath(prefix string) []model.Obj {
-	return getStorageVirtualFilesByPath(prefix, nil, "")
+	return getStorageVirtualFiles(context.Background(), prefix, false, false, "")
+}
+
+func getStorageVirtualFilesByPath(prefix string, rootCallback func(driver.Driver, model.Obj) model.Obj, filterByName string) []model.Obj {
+	files := getStorageVirtualFiles(context.Background(), prefix, false, false, filterByName)
+	if rootCallback == nil || len(files) == 0 {
+		return files
+	}
+	key := utils.FixAndCleanPath(strings.TrimSuffix(prefix, "/"))
+	dirIdx := storagesMap.getRoutingSnapshot().virtualByPrefix[key]
+	if dirIdx == nil {
+		return files
+	}
+	if filterByName != "" {
+		if idx, ok := dirIdx.byName[filterByName]; ok && dirIdx.items[idx].root != nil {
+			files[0] = rootCallback(dirIdx.items[idx].root, files[0])
+		}
+		return files
+	}
+	for i, item := range dirIdx.items {
+		if i < len(files) && item.root != nil {
+			files[i] = rootCallback(item.root, files[i])
+		}
+	}
+	return files
 }
 
 func GetStorageVirtualFilesWithDetailsByPath(ctx context.Context, prefix string, hideDetails, refresh bool, filterByName string) []model.Obj {
-	if hideDetails {
-		return getStorageVirtualFilesByPath(prefix, nil, filterByName)
-	}
-	return getStorageVirtualFilesByPath(prefix, func(d driver.Driver, obj model.Obj) model.Obj {
-		ret := &model.ObjStorageDetails{
-			Obj:            obj,
-			StorageDetails: nil,
-		}
-		waitCtx, cancel := context.WithTimeout(ctx, time.Second)
-		defer cancel()
-		details, err := GetStorageDetails(waitCtx, d, refresh)
-		if err != nil && !errors.Is(err, errs.NotImplement) && !errors.Is(err, errs.StorageNotInit) &&
-			!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
-			log.Errorf("failed get %s storage details: %+v", d.GetStorage().MountPath, err)
-		}
-		ret.StorageDetails = details
-		return ret
-	}, filterByName)
+	return getStorageVirtualFiles(ctx, prefix, !hideDetails, refresh, filterByName)
 }
 
 var emptyVirtualObjs = []model.Obj{}
 
-func getStorageVirtualFilesByPath(prefix string, rootCallback func(driver.Driver, model.Obj) model.Obj, filterByName string) []model.Obj {
-	key := utils.PathAddSeparatorSuffix(utils.FixAndCleanPath(prefix))
+func resolveVirtualRootDetails(ctx context.Context, d driver.Driver, obj model.Obj, refresh bool) model.Obj {
+	ret := &model.ObjStorageDetails{
+		Obj:            obj,
+		StorageDetails: nil,
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	details, err := GetStorageDetails(waitCtx, d, refresh)
+	if err != nil && !errors.Is(err, errs.NotImplement) && !errors.Is(err, errs.StorageNotInit) &&
+		!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+		log.Errorf("failed get %s storage details: %+v", d.GetStorage().MountPath, err)
+	}
+	ret.StorageDetails = details
+	return ret
+}
+
+func getStorageVirtualFiles(ctx context.Context, prefix string, withDetails, refresh bool, filterByName string) []model.Obj {
+	if len(prefix) > 1 && prefix[len(prefix)-1] == '/' {
+		prefix = prefix[:len(prefix)-1]
+	}
+	key := utils.FixAndCleanPath(prefix)
 	snap := storagesMap.getRoutingSnapshot()
 	dirIdx := snap.virtualByPrefix[key]
 	if dirIdx == nil || len(dirIdx.items) == 0 {
@@ -608,8 +637,8 @@ func getStorageVirtualFilesByPath(prefix string, rootCallback func(driver.Driver
 		obj := model.Obj(&model.Object{
 			Name: item.name, Modified: item.modified, IsFolder: true, Mask: item.mask,
 		})
-		if rootCallback != nil && item.root != nil {
-			obj = rootCallback(item.root, obj)
+		if withDetails && item.root != nil {
+			obj = resolveVirtualRootDetails(ctx, item.root, obj, refresh)
 		}
 		return []model.Obj{obj}
 	}
@@ -623,12 +652,12 @@ func getStorageVirtualFilesByPath(prefix string, rootCallback func(driver.Driver
 		}
 		files[i] = &backing[i]
 	}
-	if rootCallback == nil {
+	if !withDetails {
 		return files
 	}
 	if n == 1 {
 		if dirIdx.items[0].root != nil {
-			files[0] = rootCallback(dirIdx.items[0].root, files[0])
+			files[0] = resolveVirtualRootDetails(ctx, dirIdx.items[0].root, files[0], refresh)
 		}
 		return files
 	}
@@ -638,7 +667,7 @@ func getStorageVirtualFilesByPath(prefix string, rootCallback func(driver.Driver
 		if item.root != nil {
 			d := item.root
 			slot := &files[i]
-			wg.Go(func() { *slot = rootCallback(d, *slot) })
+			wg.Go(func() { *slot = resolveVirtualRootDetails(ctx, d, *slot, refresh) })
 		}
 	}
 	wg.Wait()

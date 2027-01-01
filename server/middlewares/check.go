@@ -31,8 +31,6 @@ func StoragesLoaded(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 	}
-	ctx = common.ContentWithValues(ctx,
-		conf.ApiUrlKey, common.GetApiUrlFromHertz(c),
-	)
+	ctx = context.WithValue(ctx, conf.ApiUrlKey, common.GetApiUrlFromHertz(c))
 	c.Next(ctx)
 }

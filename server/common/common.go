@@ -115,6 +115,9 @@ func Pluralize(count int, singular, plural string) string {
 }
 
 func ContentWithValues(ctx context.Context, keyAndValue ...any) context.Context {
+	if len(keyAndValue) == 2 {
+		return context.WithValue(ctx, keyAndValue[0], keyAndValue[1])
+	}
 	if len(keyAndValue) < 1 || len(keyAndValue)%2 != 0 {
 		panic("keyAndValue must be an even number of arguments (key, value, ...)")
 	}

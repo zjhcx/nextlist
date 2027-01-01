@@ -2,10 +2,8 @@ package handles
 
 import (
 	"context"
-	"fmt"
 	stdpath "path"
 	"strings"
-	"time"
 
 	"errors"
 
@@ -38,8 +36,8 @@ type ObjResp struct {
 	Name         string                     `json:"name"`
 	Size         int64                      `json:"size"`
 	IsDir        bool                       `json:"is_dir"`
-	Modified     time.Time                  `json:"modified"`
-	Created      time.Time                  `json:"created"`
+	Modified     string                     `json:"modified"`
+	Created      string                     `json:"created"`
 	Sign         string                     `json:"sign"`
 	Thumb        string                     `json:"thumb"`
 	Type         int                        `json:"type"`
@@ -105,6 +103,7 @@ func FsList(ctx context.Context, c *app.RequestContext, req *ListReq, user *mode
 	objs, err := fs.List(ctx, reqPath, &fs.ListArgs{
 		Refresh:            req.Refresh,
 		WithStorageDetails: !user.IsGuest() && !setting.GetBool(conf.HideStorageDetails),
+		ReadOnly:           true,
 	})
 	if err != nil {
 		common.ErrorResp(c, err, 500)
@@ -166,7 +165,7 @@ func FsDirs(ctx context.Context, c *app.RequestContext) {
 		common.ErrorStrResp(c, "password is incorrect or you have no permission", 403)
 		return
 	}
-	objs, err := fs.List(ctx, reqPath, &fs.ListArgs{})
+	objs, err := fs.List(ctx, reqPath, &fs.ListArgs{ReadOnly: true})
 	if err != nil {
 		common.ErrorResp(c, err, 500)
 		return
@@ -176,17 +175,27 @@ func FsDirs(ctx context.Context, c *app.RequestContext) {
 }
 
 type DirResp struct {
-	Name     string    `json:"name"`
-	Modified time.Time `json:"modified"`
+	Name     string `json:"name"`
+	Modified string `json:"modified"`
 }
 
 func filterDirs(objs []model.Obj) []DirResp {
-	var dirs []DirResp
+	dirCount := 0
+	for _, obj := range objs {
+		if obj.IsDir() {
+			dirCount++
+		}
+	}
+	if dirCount == 0 {
+		return nil
+	}
+	arena := common.NewStringArena(dirCount * 36)
+	dirs := make([]DirResp, 0, dirCount)
 	for _, obj := range objs {
 		if obj.IsDir() {
 			dirs = append(dirs, DirResp{
 				Name:     obj.GetName(),
-				Modified: obj.ModTime(),
+				Modified: arena.FormatTime(obj.ModTime()),
 			})
 		}
 	}
@@ -238,12 +247,19 @@ func pagination(objs []model.Obj, req *model.PageReq) (int, []model.Obj) {
 func baseObjResp(obj model.Obj) ObjResp {
 	name, isDir := obj.GetName(), obj.IsDir()
 	hash := obj.GetHash()
+	modTime := obj.ModTime()
+	createTime := obj.CreateTime()
+	modStr := common.FormatRFC3339Nano(modTime)
+	createdStr := modStr
+	if !createTime.Equal(modTime) {
+		createdStr = common.FormatRFC3339Nano(createTime)
+	}
 	return ObjResp{
 		Name:        name,
 		Size:        obj.GetSize(),
 		IsDir:       isDir,
-		Modified:    obj.ModTime(),
-		Created:     obj.CreateTime(),
+		Modified:    modStr,
+		Created:     createdStr,
 		HashInfoStr: hash.String(),
 		HashInfo:    hash.Export(),
 		Type:        utils.GetObjType(name, isDir),
@@ -259,17 +275,37 @@ func fsObjResp(obj model.Obj, parent string, encrypt bool) ObjResp {
 }
 
 func toObjsResp(objs []model.Obj, parent string, encrypt bool) []ObjResp {
-	if len(objs) == 0 {
+	n := len(objs)
+	if n == 0 {
 		return nil
 	}
 	signer := common.NewBatchSigner(parent, encrypt)
-	resp := make([]ObjResp, len(objs))
+	perObjBytes := 72
+	if encrypt {
+		perObjBytes += 66
+	}
+	arena := common.NewStringArena(min(n*perObjBytes, 65536))
+	signer.SetArena(&arena)
+	resp := make([]ObjResp, n)
 	for i, obj := range objs {
-		r := baseObjResp(obj)
-		r.Thumb, _ = model.GetThumb(obj)
-		r.MountDetails, _ = model.GetStorageDetails(obj)
-		r.Sign = signer.Sign(obj)
-		resp[i] = r
+		name, isDir := obj.GetName(), obj.IsDir()
+		hash := obj.GetHash()
+		modStr, createdStr := arena.FormatTimePair(obj.ModTime(), obj.CreateTime())
+		thumb, _ := model.GetThumb(obj)
+		mountDetails, _ := model.GetStorageDetails(obj)
+		resp[i] = ObjResp{
+			Name:         name,
+			Size:         obj.GetSize(),
+			IsDir:        isDir,
+			Modified:     modStr,
+			Created:      createdStr,
+			Sign:         signer.Sign(obj),
+			Thumb:        thumb,
+			Type:         utils.GetObjType(name, isDir),
+			HashInfoStr:  arena.FormatHashInfo(hash),
+			HashInfo:     hash.Export(),
+			MountDetails: mountDetails,
+		}
 	}
 	return resp
 }
@@ -318,7 +354,7 @@ func FsGet(ctx context.Context, c *app.RequestContext, req *FsGetReq, user *mode
 		common.ErrorResp(c, err, 500, true)
 		return
 	}
-	ctx = common.ContentWithValues(ctx, conf.MetaKey, meta)
+	ctx = context.WithValue(ctx, conf.MetaKey, meta)
 	if !common.CanAccess(user, meta, reqPath, req.Password) {
 		common.ErrorStrResp(c, "password is incorrect or you have no permission", 403)
 		return
@@ -345,26 +381,21 @@ func FsGet(ctx context.Context, c *app.RequestContext, req *FsGetReq, user *mode
 		if storage.Config().MustProxy() || storage.GetStorage().WebProxy {
 			rawURL = common.GenerateDownProxyURL(storage.GetStorage(), reqPath)
 			if rawURL == "" {
-				query := ""
+				apiBase := common.GetApiUrl(ctx)
+				encPath := utils.EncodePath(reqPath, true)
 				if isEncrypt(meta, reqPath) || setting.GetBool(conf.SignAll) {
-					query = "?sign=" + sign.Sign(reqPath)
+					rawURL = apiBase + "/p" + encPath + "?sign=" + sign.Sign(reqPath)
+				} else {
+					rawURL = apiBase + "/p" + encPath
 				}
-				rawURL = fmt.Sprintf("%s/p%s%s",
-					common.GetApiUrl(ctx),
-					utils.EncodePath(reqPath, true),
-					query)
 			}
 		} else {
 			// file have raw url
 			if url, ok := model.GetUrl(obj); ok {
 				rawURL = url
 			} else {
-				// if storage is not proxy, use raw url by fs.Link
-				link, _, err := fs.Link(ctx, reqPath, model.LinkArgs{
-					IP:       c.ClientIP(),
-					Header:   common.CompatHeader(c),
-					Redirect: true,
-				})
+				// if storage is not proxy, use raw url by LinkHertz
+				link, _, err := common.LinkHertz(ctx, c, reqPath, "", true)
 				if err != nil {
 					common.ErrorResp(c, err, 500)
 					return
@@ -377,7 +408,7 @@ func FsGet(ctx context.Context, c *app.RequestContext, req *FsGetReq, user *mode
 	parentPath := stdpath.Dir(reqPath)
 	var related []model.Obj
 	if !obj.IsDir() && utils.GetFileType(obj.GetName()) == conf.VIDEO {
-		sameLevelFiles, err := fs.List(ctx, parentPath, &fs.ListArgs{})
+		sameLevelFiles, err := fs.List(ctx, parentPath, &fs.ListArgs{ReadOnly: true})
 		if err == nil {
 			related = filterRelated(sameLevelFiles, obj)
 		}

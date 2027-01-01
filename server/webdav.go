@@ -48,6 +48,9 @@ func WebDav(dav *route.RouterGroup) {
 }
 
 func ServeWebDAV(ctx context.Context, c *app.RequestContext) {
+	if handler != nil && handler.ServeHertzPropfind(ctx, c) {
+		return
+	}
 	common.HertzServeHTTP(ctx, c, handler)
 }
 
@@ -75,7 +78,7 @@ func WebDAVAuth(ctx context.Context, c *app.RequestContext) {
 	if cok && count >= model.DefaultMaxAuthRetries {
 		if method == "OPTIONS" {
 			guest, _ := op.GetGuest()
-			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
+			ctx = context.WithValue(ctx, conf.UserKey, guest)
 			c.Next(ctx)
 			return
 		}
@@ -87,7 +90,9 @@ func WebDAVAuth(ctx context.Context, c *app.RequestContext) {
 	authHeader := string(c.GetHeader("Authorization"))
 	username, password, ok := parseBasicAuth(authHeader)
 	if !ok {
-		log.Debugf("[webdav auth] token: %s", authHeader)
+		if log.IsLevelEnabled(log.DebugLevel) {
+			log.Debugf("[webdav auth] token: %s", authHeader)
+		}
 		if strings.HasPrefix(authHeader, "Bearer") {
 			bt := strings.TrimPrefix(authHeader, "Bearer ")
 			token := setting.GetStr(conf.Token)
@@ -103,14 +108,14 @@ func WebDAVAuth(ctx context.Context, c *app.RequestContext) {
 					c.Abort()
 					return
 				}
-				ctx = common.ContentWithValues(ctx, conf.UserKey, admin)
+				ctx = context.WithValue(ctx, conf.UserKey, admin)
 				c.Next(ctx)
 				return
 			}
 		}
 		if method == "OPTIONS" {
 			guest, _ := op.GetGuest()
-			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
+			ctx = context.WithValue(ctx, conf.UserKey, guest)
 			c.Next(ctx)
 			return
 		}
@@ -123,7 +128,7 @@ func WebDAVAuth(ctx context.Context, c *app.RequestContext) {
 	if err != nil {
 		if method == "OPTIONS" {
 			guest, _ := op.GetGuest()
-			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
+			ctx = context.WithValue(ctx, conf.UserKey, guest)
 			c.Next(ctx)
 			return
 		}
@@ -153,7 +158,7 @@ func WebDAVAuth(ctx context.Context, c *app.RequestContext) {
 	if user.Disabled || !user.CanWebdavRead() {
 		if method == "OPTIONS" {
 			guest, _ := op.GetGuest()
-			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
+			ctx = context.WithValue(ctx, conf.UserKey, guest)
 			c.Next(ctx)
 			return
 		}
@@ -166,11 +171,9 @@ func WebDAVAuth(ctx context.Context, c *app.RequestContext) {
 		c.Abort()
 		return
 	}
-	ctx = common.ContentWithValues(ctx, conf.UserKey, user)
-	if user.IsGuest() {
-		ctx = common.ContentWithValues(ctx, conf.MetaPassKey, password)
-	} else {
-		ctx = common.ContentWithValues(ctx, conf.MetaPassKey, "")
+	ctx = context.WithValue(ctx, conf.UserKey, user)
+	if user.IsGuest() && password != "" {
+		ctx = context.WithValue(ctx, conf.MetaPassKey, password)
 	}
 	c.Next(ctx)
 }

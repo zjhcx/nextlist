@@ -91,20 +91,22 @@ type SWRCacheStats struct {
 }
 
 type swrEntry[T any] struct {
-	data       T
-	etag       string
-	freshUntil time.Time
-	staleUntil time.Time
-	gen        uint64
+	data           T
+	etag           string
+	freshUntilNano int64
+	staleUntilNano int64
+	gen            uint64
+	seq            uint64
 }
 
 type swrShard[T any] struct {
-	mu      sync.RWMutex
-	entries map[string]*swrEntry[T]
-	keyGen  map[string]uint64
-	baseGen uint64
-	peak    int
-	genPeak int
+	mu       sync.RWMutex
+	entries  map[string]swrEntry[T]
+	keyGen   map[string]uint64
+	baseGen  uint64
+	writeSeq uint64
+	peak     int
+	genPeak  int
 
 	// Pad/keep hot per-shard counters local to avoid cross-core cache-line ping-pong.
 	hits      atomic.Int64
@@ -216,7 +218,7 @@ func (c *SWRCache[T]) IsEmpty() bool {
 func (c *SWRCache[T]) SetMaxEntries(maxEntries int) {
 	c.maxEntries.Store(int64(maxEntries))
 	if maxEntries > 0 && c.totalEntries.Load() > int64(maxEntries) {
-		c.enforceLimit(int64(maxEntries), c.now())
+		c.enforceLimit(int64(maxEntries), c.now().UnixNano())
 	}
 }
 
@@ -226,14 +228,14 @@ func (c *SWRCache[T]) evictOneSampledLocked(s *swrShard[T]) bool {
 	}
 	var (
 		victimKey   string
-		victimStale time.Time
+		victimStale int64
 		sampled     int
 		sampleLimit = max(4, bits.Len(uint(len(s.entries)))*2)
 	)
 	for k, entry := range s.entries {
-		if sampled == 0 || entry.staleUntil.Before(victimStale) {
+		if sampled == 0 || entry.staleUntilNano < victimStale {
 			victimKey = k
-			victimStale = entry.staleUntil
+			victimStale = entry.staleUntilNano
 		}
 		sampled++
 		if sampled >= sampleLimit {
@@ -257,7 +259,7 @@ func (c *SWRCache[T]) evictOneSampledLocked(s *swrShard[T]) bool {
 	return true
 }
 
-func (c *SWRCache[T]) enforceLimit(limit int64, now time.Time) {
+func (c *SWRCache[T]) enforceLimit(limit int64, nowNano int64) {
 	if limit <= 0 || c.totalEntries.Load() <= limit {
 		return
 	}
@@ -269,7 +271,7 @@ func (c *SWRCache[T]) enforceLimit(limit int64, now time.Time) {
 		s.mu.Lock()
 		removed := 0
 		for k, entry := range s.entries {
-			if !now.Before(entry.staleUntil) {
+			if nowNano >= entry.staleUntilNano {
 				delete(s.entries, k)
 				removed++
 				if _, active := c.refreshing.Load(k); !active && s.keyGen != nil {
@@ -326,19 +328,22 @@ func (c *SWRCache[T]) SetWithETag(key string, value T, etag string, ttl, staleTT
 		staleTTL = 0
 	}
 	now := c.now()
+	nowNano := now.UnixNano()
 	s := c.shardFor(key)
 	s.mu.Lock()
 	if s.entries == nil {
-		s.entries = make(map[string]*swrEntry[T])
+		s.entries = make(map[string]swrEntry[T])
 	}
+	s.writeSeq++
 	_, existed := s.entries[key]
 	gen := s.currentGenLocked(key)
-	s.entries[key] = &swrEntry[T]{
-		data:       value,
-		etag:       etag,
-		freshUntil: now.Add(ttl),
-		staleUntil: now.Add(ttl + staleTTL),
-		gen:        gen,
+	s.entries[key] = swrEntry[T]{
+		data:           value,
+		etag:           etag,
+		freshUntilNano: now.Add(ttl).UnixNano(),
+		staleUntilNano: now.Add(ttl + staleTTL).UnixNano(),
+		gen:            gen,
+		seq:            s.writeSeq,
 	}
 	if len(s.entries) > s.peak {
 		s.peak = len(s.entries)
@@ -349,7 +354,7 @@ func (c *SWRCache[T]) SetWithETag(key string, value T, etag string, ttl, staleTT
 	s.mu.Unlock()
 
 	if limit := c.maxEntries.Load(); limit > 0 && c.totalEntries.Load() > limit {
-		c.enforceLimit(limit, now)
+		c.enforceLimit(limit, nowNano)
 	}
 	NotifyActivity()
 }
@@ -362,6 +367,7 @@ func (c *SWRCache[T]) setIfGen(key string, value T, ttl, staleTTL time.Duration,
 		staleTTL = 0
 	}
 	now := c.now()
+	nowNano := now.UnixNano()
 	s := c.shardFor(key)
 	s.mu.Lock()
 	if s.currentGenLocked(key) != expectedGen {
@@ -369,14 +375,16 @@ func (c *SWRCache[T]) setIfGen(key string, value T, ttl, staleTTL time.Duration,
 		return false
 	}
 	if s.entries == nil {
-		s.entries = make(map[string]*swrEntry[T])
+		s.entries = make(map[string]swrEntry[T])
 	}
+	s.writeSeq++
 	_, existed := s.entries[key]
-	s.entries[key] = &swrEntry[T]{
-		data:       value,
-		freshUntil: now.Add(ttl),
-		staleUntil: now.Add(ttl + staleTTL),
-		gen:        expectedGen,
+	s.entries[key] = swrEntry[T]{
+		data:           value,
+		freshUntilNano: now.Add(ttl).UnixNano(),
+		staleUntilNano: now.Add(ttl + staleTTL).UnixNano(),
+		gen:            expectedGen,
+		seq:            s.writeSeq,
 	}
 	if len(s.entries) > s.peak {
 		s.peak = len(s.entries)
@@ -387,7 +395,7 @@ func (c *SWRCache[T]) setIfGen(key string, value T, ttl, staleTTL time.Duration,
 	s.mu.Unlock()
 
 	if limit := c.maxEntries.Load(); limit > 0 && c.totalEntries.Load() > limit {
-		c.enforceLimit(limit, now)
+		c.enforceLimit(limit, nowNano)
 	}
 	NotifyActivity()
 	return true
@@ -407,21 +415,21 @@ func (c *SWRCache[T]) getStateInternal(s *swrShard[T], key string) (T, string, L
 	if c.totalEntries.Load() <= 0 {
 		return zero, "", CacheMiss
 	}
-	now := c.now()
+	nowNano := c.now().UnixNano()
 	s.mu.RLock()
 	entry, exists := s.entries[key]
 	s.mu.RUnlock()
 	if !exists {
 		return zero, "", CacheMiss
 	}
-	if now.Before(entry.freshUntil) {
+	if nowNano < entry.freshUntilNano {
 		return entry.data, entry.etag, CacheFresh
 	}
-	if now.Before(entry.staleUntil) {
+	if nowNano < entry.staleUntilNano {
 		return entry.data, entry.etag, CacheStale
 	}
 	s.mu.Lock()
-	if s.entries[key] == entry {
+	if cur, ok := s.entries[key]; ok && cur.seq == entry.seq {
 		delete(s.entries, key)
 		if len(s.entries) == 0 {
 			s.entries = nil
@@ -723,13 +731,13 @@ func (c *SWRCache[T]) GC() {
 }
 
 func (c *SWRCache[T]) gcManaged() (live, evicted int) {
-	now := c.now()
+	nowNano := c.now().UnixNano()
 	for i := range c.shards {
 		s := &c.shards[i]
 		s.mu.Lock()
 		removed := 0
 		for k, entry := range s.entries {
-			if !now.Before(entry.staleUntil) {
+			if nowNano >= entry.staleUntilNano {
 				delete(s.entries, k)
 				removed++
 			}
