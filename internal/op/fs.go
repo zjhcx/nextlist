@@ -63,12 +63,47 @@ func List(ctx context.Context, storage driver.Driver, path string, args model.Li
 	return list(ctx, storage, path, args, nil)
 }
 
+// ListDeduplicated returns the directory listing with duplicate names already
+// collapsed (reusing the cached immutable snapshot slice on cache hits without
+// allocating a per-request dedup map or copy) along with whether any entry is a
+// directory. Callers MUST treat the returned slice as read-only.
+func ListDeduplicated(ctx context.Context, storage driver.Driver, path string, args model.ListArgs) ([]model.Obj, bool, error) {
+	if !args.Refresh && !storage.Config().NoCache {
+		if storage.Config().CheckStatus && storage.GetStorage().Status != WORK {
+			return nil, false, errs.Wrapf(errs.StorageNotInit, "storage status: %s", storage.GetStorage().Status)
+		}
+		cleanPath := utils.FixAndCleanPath(path)
+		if log.IsLevelEnabled(log.DebugLevel) {
+			log.Debugf("op.List %s", cleanPath)
+		}
+		key := Key(storage, cleanPath)
+		if dc, ok := Cache.dirCache.Get(key); ok && dc != nil {
+			objs, hasDirs := dc.GetDeduplicatedObjects(storage)
+			return objs, hasDirs, nil
+		}
+	}
+	objs, err := list(ctx, storage, path, args, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	if !args.Refresh && !storage.Config().NoCache {
+		if dc, ok := Cache.dirCache.Get(Key(storage, utils.FixAndCleanPath(path))); ok && dc != nil {
+			deduped, hasDirs := dc.GetDeduplicatedObjects(storage)
+			return deduped, hasDirs, nil
+		}
+	}
+	deduped, hasDirs := DeduplicateObjs(objs, true)
+	return deduped, hasDirs, nil
+}
+
 func list(ctx context.Context, storage driver.Driver, path string, args model.ListArgs, resultValidator func([]model.Obj) error) ([]model.Obj, error) {
 	if storage.Config().CheckStatus && storage.GetStorage().Status != WORK {
 		return nil, errs.Wrapf(errs.StorageNotInit, "storage status: %s", storage.GetStorage().Status)
 	}
 	path = utils.FixAndCleanPath(path)
-	log.Debugf("op.List %s", path)
+	if log.IsLevelEnabled(log.DebugLevel) {
+		log.Debugf("op.List %s", path)
+	}
 	key := Key(storage, path)
 
 	loadDir := func(loadCtx context.Context) (*directoryCache, time.Duration, time.Duration, error) {
@@ -76,7 +111,9 @@ func list(ctx context.Context, storage driver.Driver, path string, args model.Li
 		if err != nil {
 			return nil, 0, 0, errs.Wrap(err, "failed get dir")
 		}
-		log.Debugf("list dir: %+v", dir)
+		if log.IsLevelEnabled(log.DebugLevel) {
+			log.Debugf("list dir: %+v", dir)
+		}
 		if !dir.IsDir() {
 			return nil, 0, 0, errs.NotFolder
 		}
@@ -100,11 +137,15 @@ func list(ctx context.Context, storage driver.Driver, path string, args model.Li
 
 		if !noCache {
 			if len(files) > 0 {
-				log.Debugf("set cache: %s => %+v", key, files)
+				if log.IsLevelEnabled(log.DebugLevel) {
+					log.Debugf("set cache: %s => %+v", key, files)
+				}
 				ttl, staleTTL := resolveListCacheTTL(storage, path)
 				return dc, ttl, staleTTL, nil
 			}
-			log.Debugf("del cache: %s", key)
+			if log.IsLevelEnabled(log.DebugLevel) {
+				log.Debugf("del cache: %s", key)
+			}
 			Cache.deleteDirectoryTree(key)
 		}
 		// Returning ttl <= 0 tells SWRCache not to persist empty/NoCache listings.
@@ -153,7 +194,9 @@ func Get(ctx context.Context, storage driver.Driver, path string, excludeTempObj
 		return nil, errs.Wrapf(errs.StorageNotInit, "storage status: %s", storage.GetStorage().Status)
 	}
 	path = utils.FixAndCleanPath(path)
-	log.Debugf("op.Get %s", path)
+	if log.IsLevelEnabled(log.DebugLevel) {
+		log.Debugf("op.Get %s", path)
+	}
 
 	// is root folder
 	if path == "/" {
@@ -255,7 +298,9 @@ func Get(ctx context.Context, storage driver.Driver, path string, excludeTempObj
 			return nil, errs.Wrap(err, "failed to get obj")
 		}
 	}
-	log.Debugf("cant find obj with name: %s", name)
+	if log.IsLevelEnabled(log.DebugLevel) {
+		log.Debugf("cant find obj with name: %s", name)
+	}
 	return nil, errs.ObjectNotFound
 }
 
@@ -269,26 +314,59 @@ func GetUnwrap(ctx context.Context, storage driver.Driver, path string) (model.O
 
 var linkG = singleflight.Group[*objWithLink]{}
 
+func ResolveStorageLinkCacheMode(storage driver.Driver, path string) driver.LinkCacheMode {
+	mode := storage.Config().LinkCacheMode
+	if mode == -1 {
+		mode = storage.(driver.LinkCacheModeResolver).ResolveLinkCacheMode(path)
+	}
+	return mode
+}
+
+func buildLinkTypeKey(mode driver.LinkCacheMode, linkType, ip, ua string, redirect bool) string {
+	typeKey := "proxy/"
+	if redirect {
+		typeKey = "redirect/"
+	}
+	if linkType != "" {
+		typeKey += linkType
+	}
+	if mode&driver.LinkCacheIP != 0 {
+		typeKey += "/" + ip
+	}
+	if mode&driver.LinkCacheUA != 0 {
+		typeKey += "/" + ua
+	}
+	return typeKey
+}
+
+// TryGetCachedLink looks up a cached download link without requiring callers to
+// materialize a full http.Header map on cache hits.
+func TryGetCachedLink(storage driver.Driver, path, linkType, ip, ua string, redirect bool, mode driver.LinkCacheMode) (*model.Link, model.Obj, bool) {
+	if storage.Config().CheckStatus && storage.GetStorage().Status != WORK {
+		return nil, nil, false
+	}
+	key := Key(storage, path)
+	typeKey := buildLinkTypeKey(mode, linkType, ip, ua, redirect)
+	if ol, exists := Cache.linkCache.GetType(key, typeKey); exists {
+		if ol.acquire() {
+			return ol.link, ol.obj, true
+		}
+	}
+	return nil, nil, false
+}
+
 // Link get link, if is an url. should have an expiry time
 func Link(ctx context.Context, storage driver.Driver, path string, args model.LinkArgs) (*model.Link, model.Obj, error) {
 	if storage.Config().CheckStatus && storage.GetStorage().Status != WORK {
 		return nil, nil, errs.Wrapf(errs.StorageNotInit, "storage status: %s", storage.GetStorage().Status)
 	}
 
-	mode := storage.Config().LinkCacheMode
-	if mode == -1 {
-		mode = storage.(driver.LinkCacheModeResolver).ResolveLinkCacheMode(path)
-	}
-	typeKey := "proxy/" + args.Type
-	if args.Redirect {
-		typeKey = "redirect/" + args.Type
-	}
-	if mode&driver.LinkCacheIP != 0 {
-		typeKey += "/" + args.IP
-	}
+	mode := ResolveStorageLinkCacheMode(storage, path)
+	var ua string
 	if mode&driver.LinkCacheUA != 0 {
-		typeKey += "/" + args.Header.Get("User-Agent")
+		ua = args.Header.Get("User-Agent")
 	}
+	typeKey := buildLinkTypeKey(mode, args.Type, args.IP, ua, args.Redirect)
 	key := Key(storage, path)
 	if ol, exists := Cache.linkCache.GetType(key, typeKey); exists {
 		if ol.acquire() {

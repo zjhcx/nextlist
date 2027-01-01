@@ -64,6 +64,7 @@ func (s *Server) callFSList(ctx context.Context, c *app.RequestContext, raw json
 	objs, err := fs.List(ctx, reqPath, &fs.ListArgs{
 		Refresh:            args.Refresh,
 		WithStorageDetails: !user.IsGuest() && !setting.GetBool(conf.HideStorageDetails),
+		ReadOnly:           true,
 	})
 	if err != nil {
 		return nil, &rpcError{Code: -32603, Message: err.Error()}
@@ -141,12 +142,19 @@ func fsObjRespWithSign(obj model.Obj, signStr string) handles.ObjResp {
 	mountDetails, _ := model.GetStorageDetails(obj)
 	name, isDir := obj.GetName(), obj.IsDir()
 	hash := obj.GetHash()
+	modTime := obj.ModTime()
+	createTime := obj.CreateTime()
+	modStr := common.FormatRFC3339Nano(modTime)
+	createdStr := modStr
+	if !createTime.Equal(modTime) {
+		createdStr = common.FormatRFC3339Nano(createTime)
+	}
 	return handles.ObjResp{
 		Name:         name,
 		Size:         obj.GetSize(),
 		IsDir:        isDir,
-		Modified:     obj.ModTime(),
-		Created:      obj.CreateTime(),
+		Modified:     modStr,
+		Created:      createdStr,
 		Sign:         signStr,
 		Thumb:        thumb,
 		Type:         utils.GetObjType(name, isDir),
@@ -161,10 +169,37 @@ func fsObjResp(obj model.Obj, parent string, encrypt bool) handles.ObjResp {
 }
 
 func toObjResp(objs []model.Obj, parent string, encrypt bool) []handles.ObjResp {
+	n := len(objs)
+	if n == 0 {
+		return []handles.ObjResp{}
+	}
 	signer := common.NewBatchSigner(parent, encrypt)
-	resp := make([]handles.ObjResp, len(objs))
+	perObjBytes := 72
+	if encrypt {
+		perObjBytes += 66
+	}
+	arena := common.NewStringArena(min(n*perObjBytes, 65536))
+	signer.SetArena(&arena)
+	resp := make([]handles.ObjResp, n)
 	for i, obj := range objs {
-		resp[i] = fsObjRespWithSign(obj, signer.Sign(obj))
+		thumb, _ := model.GetThumb(obj)
+		mountDetails, _ := model.GetStorageDetails(obj)
+		name, isDir := obj.GetName(), obj.IsDir()
+		hash := obj.GetHash()
+		modStr, createdStr := arena.FormatTimePair(obj.ModTime(), obj.CreateTime())
+		resp[i] = handles.ObjResp{
+			Name:         name,
+			Size:         obj.GetSize(),
+			IsDir:        isDir,
+			Modified:     modStr,
+			Created:      createdStr,
+			Sign:         signer.Sign(obj),
+			Thumb:        thumb,
+			Type:         utils.GetObjType(name, isDir),
+			HashInfoStr:  arena.FormatHashInfo(hash),
+			HashInfo:     hash.Export(),
+			MountDetails: mountDetails,
+		}
 	}
 	return resp
 }

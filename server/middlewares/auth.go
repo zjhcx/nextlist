@@ -17,20 +17,8 @@ import (
 // if token is empty, set user to guest
 func Auth(allowDisabledGuest bool) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		token := string(c.GetHeader("Authorization"))
-		adminToken := setting.GetStr(conf.Token)
-		if adminToken != "" && token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(adminToken)) == 1 {
-			admin, err := op.GetAdmin()
-			if err != nil {
-				common.ErrorDatabaseOrInternal(c, err)
-				return
-			}
-			ctx = common.ContentWithValues(ctx, conf.UserKey, admin)
-			log.Debugf("use admin token: id=%d username=%s", admin.ID, admin.Username)
-			c.Next(ctx)
-			return
-		}
-		if token == "" {
+		rawToken := c.Request.Header.Peek("Authorization")
+		if len(rawToken) == 0 {
 			guest, err := op.GetGuest()
 			if err != nil {
 				common.ErrorDatabaseOrInternal(c, err)
@@ -41,11 +29,28 @@ func Auth(allowDisabledGuest bool) app.HandlerFunc {
 				c.Abort()
 				return
 			}
-			ctx = common.ContentWithValues(ctx, conf.UserKey, guest)
-			log.Debugf("use empty token: id=%d username=%s", guest.ID, guest.Username)
+			ctx = context.WithValue(ctx, conf.UserKey, guest)
+			if log.IsLevelEnabled(log.DebugLevel) {
+				log.Debugf("use empty token: id=%d username=%s", guest.ID, guest.Username)
+			}
 			c.Next(ctx)
 			return
 		}
+		adminToken := setting.GetStr(conf.Token)
+		if adminToken != "" && len(rawToken) == len(adminToken) && subtle.ConstantTimeCompare(rawToken, []byte(adminToken)) == 1 {
+			admin, err := op.GetAdmin()
+			if err != nil {
+				common.ErrorDatabaseOrInternal(c, err)
+				return
+			}
+			ctx = context.WithValue(ctx, conf.UserKey, admin)
+			if log.IsLevelEnabled(log.DebugLevel) {
+				log.Debugf("use admin token: id=%d username=%s", admin.ID, admin.Username)
+			}
+			c.Next(ctx)
+			return
+		}
+		token := string(rawToken)
 		userClaims, err := common.ParseToken(token)
 		if err != nil {
 			common.ErrorResp(c, err, 401)
@@ -68,8 +73,10 @@ func Auth(allowDisabledGuest bool) app.HandlerFunc {
 			c.Abort()
 			return
 		}
-		ctx = common.ContentWithValues(ctx, conf.UserKey, user)
-		log.Debugf("use login token: id=%d username=%s", user.ID, user.Username)
+		ctx = context.WithValue(ctx, conf.UserKey, user)
+		if log.IsLevelEnabled(log.DebugLevel) {
+			log.Debugf("use login token: id=%d username=%s", user.ID, user.Username)
+		}
 		c.Next(ctx)
 	}
 }

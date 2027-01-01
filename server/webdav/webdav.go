@@ -923,8 +923,6 @@ func (h *Handler) handlePropfind(w http.ResponseWriter, r *http.Request) (status
 		return status, err
 	}
 
-	mw := multistatusWriter{w: w}
-
 	liveOnly := pf.Propname == nil && pf.Allprop == nil && allLiveProps(pf.Prop)
 	var deadPropsByPath map[string]map[xml.Name]Property
 	if !liveOnly {
@@ -933,6 +931,15 @@ func (h *Handler) handlePropfind(w http.ResponseWriter, r *http.Request) (status
 			return http.StatusInternalServerError, err
 		}
 	}
+
+	if len(deadPropsByPath) == 0 && canStreamFastPropfind(pf) {
+		if fastErr := h.writeFastPropfind(ctx, w, user, reqPath, fi, depth, pf, userAgent); fastErr != nil {
+			return http.StatusInternalServerError, fastErr
+		}
+		return 0, nil
+	}
+
+	mw := multistatusWriter{w: w}
 
 	walkFn := func(currentPath string, info model.Obj, walkErr error) error {
 		if walkErr != nil {

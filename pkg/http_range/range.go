@@ -18,7 +18,14 @@ type Range struct {
 
 // ContentRange returns Content-Range header value.
 func (r Range) ContentRange(size int64) string {
-	return fmt.Sprintf("bytes %d-%d/%d", r.Start, r.Start+r.Length-1, size)
+	var buf [64]byte
+	b := append(buf[:0], "bytes "...)
+	b = strconv.AppendInt(b, r.Start, 10)
+	b = append(b, '-')
+	b = strconv.AppendInt(b, r.Start+r.Length-1, 10)
+	b = append(b, '/')
+	b = strconv.AppendInt(b, size, 10)
+	return string(b)
 }
 
 var (

@@ -6,10 +6,25 @@ import (
 	"time"
 )
 
+type keyedEntry[T any] struct {
+	data          T
+	expiresAtNano int64
+	exp           Expirable
+	seq           uint64
+}
+
+func (e *keyedEntry[T]) expired(nowNano int64) bool {
+	if e.exp != nil {
+		return e.exp.Expired()
+	}
+	return nowNano > e.expiresAtNano
+}
+
 type keyedShard[T any] struct {
-	mu      sync.RWMutex
-	entries map[string]*CacheEntry[T]
-	peak    int
+	mu       sync.RWMutex
+	entries  map[string]keyedEntry[T]
+	peak     int
+	writeSeq uint64
 }
 
 type KeyedCache[T any] struct {
@@ -64,6 +79,7 @@ func (c *KeyedCache[T]) enforceLimit(limit int64) {
 	if limit <= 0 || c.totalEntries.Load() <= limit {
 		return
 	}
+	nowNano := time.Now().UnixNano()
 	nShards := uint64(len(c.shards))
 	start := c.evictCursor.Add(1)
 	mutated := false
@@ -75,7 +91,7 @@ func (c *KeyedCache[T]) enforceLimit(limit int64) {
 		s.mu.Lock()
 		removed := 0
 		for k, entry := range s.entries {
-			if entry.Expired() {
+			if entry.expired(nowNano) {
 				delete(s.entries, k)
 				removed++
 			}
@@ -119,23 +135,34 @@ func (c *KeyedCache[T]) enforceLimit(limit int64) {
 }
 
 func (c *KeyedCache[T]) Set(key string, value T) {
-	c.SetWithExpirable(key, value, ExpirationTime(time.Now().Add(c.ttl)))
+	c.setInternal(key, value, time.Now().Add(c.ttl).UnixNano(), nil)
 }
 
 func (c *KeyedCache[T]) SetWithTTL(key string, value T, ttl time.Duration) {
-	c.SetWithExpirable(key, value, ExpirationTime(time.Now().Add(ttl)))
+	c.setInternal(key, value, time.Now().Add(ttl).UnixNano(), nil)
 }
 
 func (c *KeyedCache[T]) SetWithExpirable(key string, value T, exp Expirable) {
+	if et, ok := exp.(ExpirationTime); ok {
+		c.setInternal(key, value, time.Time(et).UnixNano(), nil)
+		return
+	}
+	c.setInternal(key, value, 0, exp)
+}
+
+func (c *KeyedCache[T]) setInternal(key string, value T, expiresAtNano int64, exp Expirable) {
 	s := c.shardFor(key)
 	s.mu.Lock()
 	if s.entries == nil {
-		s.entries = make(map[string]*CacheEntry[T])
+		s.entries = make(map[string]keyedEntry[T])
 	}
+	s.writeSeq++
 	_, existed := s.entries[key]
-	s.entries[key] = &CacheEntry[T]{
-		data:      value,
-		Expirable: exp,
+	s.entries[key] = keyedEntry[T]{
+		data:          value,
+		expiresAtNano: expiresAtNano,
+		exp:           exp,
+		seq:           s.writeSeq,
 	}
 	if len(s.entries) > s.peak {
 		s.peak = len(s.entries)
@@ -157,6 +184,7 @@ func (c *KeyedCache[T]) Get(key string) (T, bool) {
 	if c.totalEntries.Load() <= 0 {
 		return zero, false
 	}
+	nowNano := time.Now().UnixNano()
 	s := c.shardFor(key)
 	s.mu.RLock()
 	entry, exists := s.entries[key]
@@ -164,7 +192,7 @@ func (c *KeyedCache[T]) Get(key string) (T, bool) {
 		s.mu.RUnlock()
 		return zero, false
 	}
-	expired := entry.Expired()
+	expired := entry.expired(nowNano)
 	s.mu.RUnlock()
 
 	if !expired {
@@ -172,7 +200,7 @@ func (c *KeyedCache[T]) Get(key string) (T, bool) {
 	}
 
 	s.mu.Lock()
-	if s.entries[key] == entry {
+	if cur, ok := s.entries[key]; ok && cur.seq == entry.seq {
 		delete(s.entries, key)
 		if len(s.entries) == 0 {
 			s.entries = nil
@@ -251,6 +279,7 @@ func (c *KeyedCache[T]) gcManaged() (live, evicted int) {
 	if c.totalEntries.Load() <= 0 {
 		return 0, 0
 	}
+	nowNano := time.Now().UnixNano()
 	for i := range c.shards {
 		s := &c.shards[i]
 		s.mu.Lock()
@@ -262,7 +291,7 @@ func (c *KeyedCache[T]) gcManaged() (live, evicted int) {
 		}
 		removed := 0
 		for key, entry := range s.entries {
-			if entry.Expired() {
+			if entry.expired(nowNano) {
 				delete(s.entries, key)
 				removed++
 			}

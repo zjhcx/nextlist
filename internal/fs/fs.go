@@ -21,6 +21,10 @@ type ListArgs struct {
 	Refresh            bool
 	NoLog              bool
 	WithStorageDetails bool
+	// ReadOnly indicates the caller will not mutate the returned slice in place,
+	// allowing fs.List to return a shared immutable snapshot when no per-user
+	// filtering is required.
+	ReadOnly bool
 }
 
 func List(ctx context.Context, path string, args *ListArgs) ([]model.Obj, error) {

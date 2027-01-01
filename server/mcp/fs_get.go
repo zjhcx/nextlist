@@ -70,7 +70,7 @@ func (s *Server) callFSGet(ctx context.Context, c *app.RequestContext, raw json.
 	parentPath := stdpath.Dir(reqPath)
 	var related []model.Obj
 	if !obj.IsDir() && utils.GetFileType(obj.GetName()) == conf.VIDEO {
-		sameLevelFiles, err := fs.List(ctx, parentPath, &fs.ListArgs{})
+		sameLevelFiles, err := fs.List(ctx, parentPath, &fs.ListArgs{ReadOnly: true})
 		if err == nil {
 			related = filterRelatedObjs(sameLevelFiles, obj)
 		}

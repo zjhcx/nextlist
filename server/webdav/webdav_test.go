@@ -4,12 +4,17 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
+	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
@@ -234,4 +239,124 @@ func BenchmarkWebDAVLiveProps(b *testing.B) {
 		}
 	}
 	b.ReportMetric(float64(*queries)/float64(b.N), "queries/op")
+}
+
+func TestFastPropfindXMLEquivalence(t *testing.T) {
+	modTime := time.Date(2026, 5, 10, 14, 30, 0, 0, time.UTC)
+	createTime := time.Date(2026, 5, 9, 8, 15, 0, 0, time.UTC)
+	items := []struct {
+		hrefDir   string
+		childName string
+		fullHref  string
+		obj       model.Obj
+	}{
+		{
+			hrefDir:  "/dav/movies",
+			fullHref: "/dav/movies/",
+			obj:      &model.Object{Name: "movies", IsFolder: true, Modified: modTime, Ctime: createTime},
+		},
+		{
+			hrefDir:   "/dav/movies/",
+			childName: "clip & trailer 1.mp4",
+			fullHref:  "/dav/movies/clip & trailer 1.mp4",
+			obj: &model.Object{
+				Name:     "clip & trailer 1.mp4",
+				Size:     1048576,
+				Modified: modTime,
+				Ctime:    createTime,
+				HashInfo: utils.NewHashInfo(utils.MD5, "d41d8cd98f00b204e9800998ecf8427e"),
+			},
+		},
+	}
+
+	pfs := []struct {
+		name string
+		ua   string
+		pf   propfind
+	}{
+		{name: "allprop", ua: "rclone/v1.75", pf: propfind{Allprop: new(struct{})}},
+		{name: "propname", ua: "rclone/v1.75", pf: propfind{Propname: new(struct{})}},
+		{
+			name: "prop_mixed_200_404_ms_ua",
+			ua:   "Microsoft-WebDAV-MiniRedir/10.0",
+			pf: propfind{
+				Prop: propfindProps{
+					{Space: "DAV:", Local: "resourcetype"},
+					{Space: "DAV:", Local: "displayname"},
+					{Space: "DAV:", Local: "getcontentlength"},
+					{Space: "DAV:", Local: "getlastmodified"},
+					{Space: "DAV:", Local: "creationdate"},
+					{Space: "DAV:", Local: "getetag"},
+					{Space: "http://owncloud.org/ns", Local: "checksums"},
+					{Space: "urn:custom", Local: "missing_prop"},
+				},
+			},
+		},
+	}
+
+	norm := xmlNormalizer{omitWhitespace: true}
+	for _, tc := range pfs {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.WithValue(t.Context(), conf.UserAgentKey, tc.ua)
+			plan := buildPropfindFastPlan(tc.pf, tc.ua)
+
+			var fastBuf []byte
+			fastBuf = append(fastBuf, fastMultistatusOpen...)
+			for _, it := range items {
+				var err error
+				fastBuf, err = appendFastPropfindResponse(ctx, fastBuf, &plan, it.hrefDir, it.childName, it.obj)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			fastBuf = append(fastBuf, fastMultistatusClose...)
+
+			rec := httptest.NewRecorder()
+			mw := multistatusWriter{w: rec}
+			for _, it := range items {
+				var pstats []Propstat
+				var err error
+				if tc.pf.Propname != nil {
+					list := allpropFileList
+					if it.obj.IsDir() {
+						list = allpropDirList
+					}
+					ps := Propstat{Status: http.StatusOK, Props: make([]Property, len(list))}
+					for i, cp := range list {
+						ps.Props[i] = Property{XMLName: cp.name}
+					}
+					pstats = []Propstat{ps}
+				} else if tc.pf.Allprop != nil {
+					list := allpropFileList
+					if it.obj.IsDir() {
+						list = allpropDirList
+					}
+					names := make([]xml.Name, len(list))
+					for i, cp := range list {
+						names[i] = cp.name
+					}
+					pstats, err = propsWithDeadProps(ctx, nil, it.obj, names, nil)
+				} else {
+					pstats, err = propsWithDeadProps(ctx, nil, it.obj, tc.pf.Prop, nil)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := mw.write(makePropstatResponse(it.fullHref, pstats)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := mw.close(); err != nil {
+				t.Fatal(err)
+			}
+
+			eq, err := norm.equalXML(strings.NewReader(string(fastBuf)), strings.NewReader(rec.Body.String()))
+			if err != nil {
+				t.Fatalf("equalXML error: %v\nfast=%s\nwant=%s", err, string(fastBuf), rec.Body.String())
+			}
+			if !eq {
+				t.Fatalf("XML mismatch:\nfast=%s\nwant=%s", string(fastBuf), rec.Body.String())
+			}
+		})
+	}
 }

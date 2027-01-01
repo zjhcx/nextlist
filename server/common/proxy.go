@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
@@ -115,11 +116,21 @@ func GetEtag(file model.Obj, size int64) string {
 		}
 	}
 	if len(hash) > 0 {
-		return fmt.Sprintf(`"%s"`, hash)
+		var buf [132]byte
+		b := append(buf[:0], '"')
+		b = append(b, hash...)
+		b = append(b, '"')
+		return string(b)
 	}
 	// Storage backends may not preserve sub-second timestamps across cache
 	// refreshes, so only use the reproducible second precision here.
-	return fmt.Sprintf(`"%x-%x"`, file.ModTime().Unix(), size)
+	var buf [48]byte
+	b := append(buf[:0], '"')
+	b = strconv.AppendInt(b, file.ModTime().Unix(), 16)
+	b = append(b, '-')
+	b = strconv.AppendInt(b, size, 16)
+	b = append(b, '"')
+	return string(b)
 }
 
 func ProxyRange(ctx context.Context, link *model.Link, size int64) *model.Link {

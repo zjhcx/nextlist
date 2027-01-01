@@ -134,11 +134,30 @@ func JoinBasePath(basePath, reqPath string) (string, error) {
 	if isRelativePath && !strings.Contains(reqPath, "..") {
 		return "", errs.RelativePath
 	}
-	return stdpath.Join(FixAndCleanPath(basePath), reqPath), nil
+	cleanBase := FixAndCleanPath(basePath)
+	if cleanBase == "/" {
+		return reqPath, nil
+	}
+	if reqPath == "/" {
+		return cleanBase, nil
+	}
+	return cleanBase + reqPath, nil
 }
 
 func GetFullPath(mountPath, path string) string {
-	return stdpath.Join(GetActualMountPath(mountPath), path)
+	actualMount := GetActualMountPath(mountPath)
+	if isCleanSlashPath(actualMount) {
+		if path == "" || path == "/" {
+			return actualMount
+		}
+		if isCleanSlashPath(path) {
+			if actualMount == "/" {
+				return path
+			}
+			return actualMount + path
+		}
+	}
+	return stdpath.Join(actualMount, path)
 }
 
 // GetPathHierarchy generates a hierarchy of paths from the given path.

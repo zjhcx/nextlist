@@ -1,43 +1,55 @@
 package utils
 
 import (
-	"fmt"
-	"net/url"
 	"strings"
 )
 
+const upperHex = "0123456789ABCDEF"
+
+func isRFC5987Unreserved(c byte) bool {
+	return (c >= 'a' && c <= 'z') ||
+		(c >= 'A' && c <= 'Z') ||
+		(c >= '0' && c <= '9') ||
+		c == '-' || c == '.' || c == '_' || c == '~'
+}
+
 // GenerateContentDisposition 生成符合RFC 5987标准的Content-Disposition头部
 func GenerateContentDisposition(fileName string) string {
-	// 按照RFC 2047进行编码，用于filename部分
-	encodedName := urlEncode(fileName)
+	const prefix = `attachment; filename="`
+	const middle = `"; filename*=utf-8''`
 
-	// 按照RFC 5987进行编码，用于filename*部分
-	encodedNameRFC5987 := encodeRFC5987(fileName)
-
-	return fmt.Sprintf("attachment; filename=\"%s\"; filename*=utf-8''%s",
-		encodedName, encodedNameRFC5987)
-}
-
-// encodeRFC5987 按照RFC 5987规范编码字符串，适用于HTTP头部参数中的非ASCII字符
-func encodeRFC5987(s string) string {
-	var buf strings.Builder
-	for _, r := range []byte(s) {
-		// 根据RFC 5987，只有字母、数字和部分特殊符号可以不编码
-		if (r >= 'a' && r <= 'z') ||
-			(r >= 'A' && r <= 'Z') ||
-			(r >= '0' && r <= '9') ||
-			r == '-' || r == '.' || r == '_' || r == '~' {
-			buf.WriteByte(r)
-		} else {
-			// 其他字符都需要百分号编码
-			fmt.Fprintf(&buf, "%%%02X", r)
+	escapedCount := 0
+	for i := 0; i < len(fileName); i++ {
+		if !isRFC5987Unreserved(fileName[i]) {
+			escapedCount++
 		}
 	}
-	return buf.String()
+
+	encodedLen := len(fileName) + escapedCount*2
+	var b strings.Builder
+	b.Grow(len(prefix) + encodedLen + len(middle) + encodedLen)
+	b.WriteString(prefix)
+	if escapedCount == 0 {
+		b.WriteString(fileName)
+		b.WriteString(middle)
+		b.WriteString(fileName)
+		return b.String()
+	}
+	writeRFC5987(&b, fileName)
+	b.WriteString(middle)
+	writeRFC5987(&b, fileName)
+	return b.String()
 }
 
-func urlEncode(s string) string {
-	s = url.QueryEscape(s)
-	s = strings.ReplaceAll(s, "+", "%20")
-	return s
+func writeRFC5987(b *strings.Builder, s string) {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if isRFC5987Unreserved(c) {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('%')
+			b.WriteByte(upperHex[c>>4])
+			b.WriteByte(upperHex[c&0x0F])
+		}
+	}
 }

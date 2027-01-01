@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
@@ -142,11 +143,30 @@ func (d *Local) List(ctx context.Context, dir model.Obj, args model.ListArgs) ([
 	if err != nil {
 		return nil, err
 	}
-	objs := make([]model.ObjThumb, 0, len(rawFiles))
-	files := make([]model.Obj, 0, len(rawFiles))
+	n := len(rawFiles)
+	if n == 0 {
+		return nil, nil
+	}
+	cleanFull := filepath.Clean(fullPath)
+	needSep := cleanFull != "" && cleanFull[len(cleanFull)-1] != filepath.Separator
+	totalPathBytes := 0
+	for _, f := range rawFiles {
+		totalPathBytes += len(cleanFull) + 1 + len(f.Name())
+	}
+	pathSlab := make([]byte, 0, totalPathBytes)
+	objs := make([]model.ObjThumb, 0, n)
+	files := make([]model.Obj, 0, n)
 	for _, f := range rawFiles {
 		if d.ShowHidden || !isHidden(f, fullPath) {
-			objs = append(objs, d.fileInfoToObjThumb(ctx, f, args.ReqPath, fullPath))
+			name := f.Name()
+			start := len(pathSlab)
+			pathSlab = append(pathSlab, cleanFull...)
+			if needSep {
+				pathSlab = append(pathSlab, filepath.Separator)
+			}
+			pathSlab = append(pathSlab, name...)
+			entryPath := unsafe.String(&pathSlab[start], len(pathSlab)-start)
+			objs = append(objs, d.fileInfoToObjThumbWithEntryPath(ctx, f, args.ReqPath, fullPath, entryPath))
 			files = append(files, &objs[len(objs)-1])
 		}
 	}
@@ -154,13 +174,12 @@ func (d *Local) List(ctx context.Context, dir model.Obj, args model.ListArgs) ([
 }
 
 func (d *Local) FileInfoToObj(ctx context.Context, f fs.FileInfo, reqPath string, fullPath string) model.Obj {
-	file := d.fileInfoToObjThumb(ctx, f, reqPath, fullPath)
+	file := d.fileInfoToObjThumbWithEntryPath(ctx, f, reqPath, fullPath, filepath.Join(fullPath, f.Name()))
 	return &file
 }
 
-func (d *Local) fileInfoToObjThumb(ctx context.Context, f fs.FileInfo, reqPath string, fullPath string) model.ObjThumb {
+func (d *Local) fileInfoToObjThumbWithEntryPath(ctx context.Context, f fs.FileInfo, reqPath, fullPath, entryPath string) model.ObjThumb {
 	name := f.Name()
-	entryPath := filepath.Join(fullPath, name)
 	thumb := ""
 	if d.Thumbnail && d.supportsThumbnail(name) {
 		base, ok := ctx.Value(conf.ThumbnailBaseURLKey).(*url.URL)

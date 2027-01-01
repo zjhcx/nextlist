@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -19,6 +20,13 @@ import (
 	"gorm.io/gorm"
 )
 
+type metaIndex struct {
+	dbPtr             *gorm.DB
+	exact             map[string]*model.Meta
+	folded            map[string]*model.Meta // nil values mark ambiguous folded paths
+	hasReadRestricted bool
+}
+
 var metaCache = func() *cache.MemCache[*model.Meta] {
 	p := conf.ActiveRuntimeProfile()
 	c := cache.NewMemCache(
@@ -30,43 +38,59 @@ var metaCache = func() *cache.MemCache[*model.Meta] {
 	})
 	return c
 }()
-var metaSnapshotMu sync.RWMutex
-var metaSnapshot map[string]*model.Meta // nil values mark ambiguous folded paths
-var metaG singleflight.Group[*model.Meta]
-var metaBatchG singleflight.Group[struct{}]
+
+var (
+	metaSnapshotMu  sync.RWMutex
+	activeMetaIndex atomic.Pointer[metaIndex]
+	metaG           singleflight.Group[*model.Meta]
+	metaBatchG      singleflight.Group[struct{}]
+)
+
+// HasReadRestrictedMetas reports whether any configured Meta currently restricts
+// read access to a specific user list, allowing directory listings to skip
+// per-subdirectory meta walks when no read-restricted metas exist.
+func HasReadRestrictedMetas() bool {
+	curDB := db.GetDb()
+	if curDB == nil {
+		return false
+	}
+	if idx := activeMetaIndex.Load(); idx != nil && idx.dbPtr == curDB {
+		return idx.hasReadRestricted
+	}
+	idx, err := getMetaIndex()
+	if err != nil || idx == nil {
+		return true
+	}
+	return idx.hasReadRestricted
+}
 
 func GetNearestMeta(path string) (*model.Meta, error) {
 	path = utils.FixAndCleanPath(path)
-	var snapshot map[string]*model.Meta
-	snapshotLoaded := false
+	idx, err := getMetaIndex()
+	if err != nil {
+		return nil, err
+	}
+	if len(idx.exact) == 0 && len(idx.folded) == 0 {
+		return nil, errs.MetaNotFound
+	}
 	for {
-		meta, err := getMetaByPath(path)
-		if err != errs.MetaNotFound {
-			return meta, err
+		if matched, ok := idx.exact[path]; ok {
+			return matched, nil
 		}
-		if !snapshotLoaded {
-			snapshot, err = getMetaSnapshot()
-			if err != nil {
-				return nil, err
+		if matched, ok := idx.folded[foldMetaPath(path)]; ok {
+			if matched == nil {
+				return nil, fmt.Errorf("multiple metas match %q case-insensitively", path)
 			}
-			snapshotLoaded = true
-		}
-		if len(snapshot) > 0 {
-			if matched, ok := snapshot[foldMetaPath(path)]; ok {
-				if matched == nil {
-					return nil, fmt.Errorf("multiple metas match %q case-insensitively", path)
-				}
-				return matched, nil
-			}
+			return matched, nil
 		}
 		if path == "/" {
 			return nil, errs.MetaNotFound
 		}
-		idx := strings.LastIndexByte(path, '/')
-		if idx <= 0 {
+		slash := strings.LastIndexByte(path, '/')
+		if slash <= 0 {
 			path = "/"
 		} else {
-			path = path[:idx]
+			path = path[:slash]
 		}
 	}
 }
@@ -101,33 +125,49 @@ func foldMetaPath(path string) string {
 	}, path)
 }
 
-func getMetaSnapshot() (map[string]*model.Meta, error) {
-	metaSnapshotMu.RLock()
-	snapshot := metaSnapshot
-	metaSnapshotMu.RUnlock()
-	if snapshot != nil {
-		return snapshot, nil
+func getMetaIndex() (*metaIndex, error) {
+	curDB := db.GetDb()
+	if idx := activeMetaIndex.Load(); idx != nil && idx.dbPtr == curDB {
+		return idx, nil
 	}
 	metaSnapshotMu.Lock()
 	defer metaSnapshotMu.Unlock()
-	if metaSnapshot != nil {
-		return metaSnapshot, nil
+	if idx := activeMetaIndex.Load(); idx != nil && idx.dbPtr == curDB {
+		return idx, nil
 	}
 	metas, err := db.GetAllMetas()
 	if err != nil {
 		return nil, err
 	}
-	snapshot = make(map[string]*model.Meta, len(metas))
-	for i := range metas {
-		key := foldMetaPath(utils.FixAndCleanPath(metas[i].Path))
-		if _, exists := snapshot[key]; exists {
-			snapshot[key] = nil
-		} else {
-			snapshot[key] = &metas[i]
+	var exact, folded map[string]*model.Meta
+	hasReadRestricted := false
+	if len(metas) > 0 {
+		exact = make(map[string]*model.Meta, len(metas))
+		folded = make(map[string]*model.Meta, len(metas))
+		for i := range metas {
+			m := &metas[i]
+			clean := utils.FixAndCleanPath(m.Path)
+			exact[clean] = m
+			key := foldMetaPath(clean)
+			if _, exists := folded[key]; exists {
+				folded[key] = nil
+				hasReadRestricted = true
+			} else {
+				folded[key] = m
+			}
+			if len(m.ReadUsers) > 0 {
+				hasReadRestricted = true
+			}
 		}
 	}
-	metaSnapshot = snapshot
-	return snapshot, nil
+	idx := &metaIndex{
+		dbPtr:             curDB,
+		exact:             exact,
+		folded:            folded,
+		hasReadRestricted: hasReadRestricted,
+	}
+	activeMetaIndex.Store(idx)
+	return idx, nil
 }
 
 func GetMetaByPath(path string) (*model.Meta, error) {
@@ -175,6 +215,7 @@ func PrefetchMetas(paths []string) {
 		for batch := range slices.Chunk(missing, 256) {
 			matches, err := db.GetMetasByPaths(batch)
 			if err != nil {
+				activeMetaIndex.Store(nil)
 				return struct{}{}, err
 			}
 			for _, path := range batch {
@@ -201,6 +242,7 @@ func getMetaByPath(path string) (*model.Meta, error) {
 				cacheMeta(path, nil)
 				return nil, errs.MetaNotFound
 			}
+			activeMetaIndex.Store(nil)
 			return nil, err
 		}
 		cacheMeta(path, meta)
@@ -213,7 +255,7 @@ func getMetaByPath(path string) (*model.Meta, error) {
 // The write lock excludes in-flight cache fills until invalidation is complete.
 func invalidateMetas() {
 	metaCache.Clear()
-	metaSnapshot = nil
+	activeMetaIndex.Store(nil)
 	metaSnapshotMu.Unlock()
 }
 

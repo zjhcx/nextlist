@@ -24,9 +24,17 @@ func GetStorageAndActualPath(rawPath string) (storage driver.Driver, actualPath 
 		err = errs.NewErr(errs.StorageNotFound, "rawPath: %s", rawPath)
 		return
 	}
-	log.Debugln("use storage: ", storage.GetStorage().MountPath)
+	if log.IsLevelEnabled(log.DebugLevel) {
+		log.Debugln("use storage: ", storage.GetStorage().MountPath)
+	}
 	mountPath := utils.GetActualMountPath(storage.GetStorage().MountPath)
-	actualPath = utils.FixAndCleanPath(strings.TrimPrefix(rawPath, mountPath))
+	if mountPath == "/" {
+		actualPath = rawPath
+	} else if rawPath == mountPath {
+		actualPath = "/"
+	} else {
+		actualPath = utils.FixAndCleanPath(strings.TrimPrefix(rawPath, mountPath))
+	}
 	return
 }
 

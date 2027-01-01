@@ -11,7 +11,6 @@ import (
 	"hash"
 	"io"
 	"iter"
-	"strings"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	log "github.com/sirupsen/logrus"
@@ -213,70 +212,83 @@ func isSafeJSONASCII(s string) bool {
 	return true
 }
 
+// AppendJSON appends the JSON string representation of HashInfo to dst when
+// fast ASCII serialization applies, returning (newDst, staticLiteral, true).
+// When staticLiteral != "", no bytes were appended to dst and staticLiteral holds
+// the immutable representation ("null" or "{}").
+func (hi HashInfo) AppendJSON(dst []byte) ([]byte, string, bool) {
+	if hi.h == nil {
+		return dst, "null", true
+	}
+	n := len(hi.h)
+	if n == 0 {
+		return dst, "{}", true
+	}
+	if n == 1 {
+		for k, v := range hi.h {
+			if k != nil && isSafeJSONASCII(k.Name) && isSafeJSONASCII(v) {
+				dst = append(dst, `{"`...)
+				dst = append(dst, k.Name...)
+				dst = append(dst, `":"`...)
+				dst = append(dst, v...)
+				dst = append(dst, `"}`...)
+				return dst, "", true
+			}
+		}
+		return dst, "", false
+	}
+	if n <= 8 {
+		type kv struct{ k, v string }
+		var pairs [8]kv
+		idx := 0
+		for k, v := range hi.h {
+			if k == nil || !isSafeJSONASCII(k.Name) || !isSafeJSONASCII(v) {
+				return dst, "", false
+			}
+			pairs[idx] = kv{k: k.Name, v: v}
+			idx++
+		}
+		// Insertion sort to match encoding/json's lexicographical key ordering.
+		for i := 1; i < n; i++ {
+			cur := pairs[i]
+			j := i - 1
+			for j >= 0 && pairs[j].k > cur.k {
+				pairs[j+1] = pairs[j]
+				j--
+			}
+			pairs[j+1] = cur
+		}
+		dst = append(dst, '{')
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				dst = append(dst, ',')
+			}
+			dst = append(dst, '"')
+			dst = append(dst, pairs[i].k...)
+			dst = append(dst, `":"`...)
+			dst = append(dst, pairs[i].v...)
+			dst = append(dst, '"')
+		}
+		dst = append(dst, '}')
+		return dst, "", true
+	}
+	return dst, "", false
+}
+
 func (hi HashInfo) String() string {
 	// Keep the two empty representations distinct in the legacy hashinfo field.
 	if hi.h == nil {
 		return "null"
 	}
-	n := len(hi.h)
-	if n == 0 {
+	if len(hi.h) == 0 {
 		return "{}"
 	}
-	if n == 1 {
-		for k, v := range hi.h {
-			if k != nil && isSafeJSONASCII(k.Name) && isSafeJSONASCII(v) {
-				var b strings.Builder
-				b.Grow(len(k.Name) + len(v) + 6)
-				b.WriteString(`{"`)
-				b.WriteString(k.Name)
-				b.WriteString(`":"`)
-				b.WriteString(v)
-				b.WriteString(`"}`)
-				return b.String()
-			}
+	var stack [128]byte
+	if out, lit, ok := hi.AppendJSON(stack[:0]); ok {
+		if lit != "" {
+			return lit
 		}
-	} else if n <= 8 {
-		type kv struct{ k, v string }
-		var pairs [8]kv
-		idx := 0
-		totalLen := 2 + (n - 1) // '{', '}', and commas
-		fast := true
-		for k, v := range hi.h {
-			if k == nil || !isSafeJSONASCII(k.Name) || !isSafeJSONASCII(v) {
-				fast = false
-				break
-			}
-			pairs[idx] = kv{k: k.Name, v: v}
-			totalLen += len(k.Name) + len(v) + 5 // `"k":"v"`
-			idx++
-		}
-		if fast {
-			// Insertion sort to match encoding/json's lexicographical key ordering.
-			for i := 1; i < n; i++ {
-				cur := pairs[i]
-				j := i - 1
-				for j >= 0 && pairs[j].k > cur.k {
-					pairs[j+1] = pairs[j]
-					j--
-				}
-				pairs[j+1] = cur
-			}
-			var b strings.Builder
-			b.Grow(totalLen)
-			b.WriteByte('{')
-			for i := 0; i < n; i++ {
-				if i > 0 {
-					b.WriteByte(',')
-				}
-				b.WriteByte('"')
-				b.WriteString(pairs[i].k)
-				b.WriteString(`":"`)
-				b.WriteString(pairs[i].v)
-				b.WriteByte('"')
-			}
-			b.WriteByte('}')
-			return b.String()
-		}
+		return string(out)
 	}
 	result, err := json.Marshal(hi.h)
 	if err != nil {

@@ -619,16 +619,108 @@ func (dc *directoryCache) UpdateObject(oldName string, newObj model.Obj) {
 // Published snapshots are immutable. Lookups can build a private index without
 // blocking writers or retaining any entries from the next directory version.
 type directorySnapshot struct {
-	objs    []model.Obj
-	lookups atomic.Uint32
-	once    sync.Once
-	byName  map[string]int
+	objs      []model.Obj
+	lookups   atomic.Uint32
+	once      sync.Once
+	byName    map[string]int
+	dedupOnce sync.Once
+	deduped   []model.Obj
+	hasDirs   bool
 }
 
 func newDirectorySnapshot(objs []model.Obj) *directorySnapshot {
 	s := &directorySnapshot{objs: make([]model.Obj, len(objs))}
 	copy(s.objs, objs)
 	return s
+}
+
+// DeduplicateObjs returns objs with duplicate names removed (preserving first
+// occurrence order, matching model.ObjMerge) and reports whether any entry in
+// the deduplicated result is a directory. When reuseIfUnique is true and all
+// names are already unique, objs is returned without allocating a new slice.
+func DeduplicateObjs(objs []model.Obj, reuseIfUnique bool) ([]model.Obj, bool) {
+	n := len(objs)
+	if n == 0 {
+		return nil, false
+	}
+	if n <= 16 {
+		hasDirs := false
+		hasDup := false
+		for i, obj := range objs {
+			name := obj.GetName()
+			dup := false
+			for j := 0; j < i; j++ {
+				if objs[j].GetName() == name {
+					dup = true
+					break
+				}
+			}
+			if dup {
+				hasDup = true
+				continue
+			}
+			if obj.IsDir() {
+				hasDirs = true
+			}
+		}
+		if !hasDup {
+			if reuseIfUnique {
+				return objs, hasDirs
+			}
+			return slices.Clone(objs), hasDirs
+		}
+		out := make([]model.Obj, 0, n-1)
+		for i, obj := range objs {
+			name := obj.GetName()
+			dup := false
+			for j := 0; j < i; j++ {
+				if objs[j].GetName() == name {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				out = append(out, obj)
+			}
+		}
+		return out, hasDirs
+	}
+
+	seen := make(map[string]struct{}, n)
+	hasDirs := false
+	var out []model.Obj
+	for i, obj := range objs {
+		name := obj.GetName()
+		before := len(seen)
+		seen[name] = struct{}{}
+		if len(seen) == before {
+			if out == nil {
+				out = make([]model.Obj, i, n-1)
+				copy(out, objs[:i])
+			}
+			continue
+		}
+		if obj.IsDir() {
+			hasDirs = true
+		}
+		if out != nil {
+			out = append(out, obj)
+		}
+	}
+	if out != nil {
+		return out, hasDirs
+	}
+	if reuseIfUnique {
+		return objs, hasDirs
+	}
+	return slices.Clone(objs), hasDirs
+}
+
+func (s *directorySnapshot) deduplicated() ([]model.Obj, bool) {
+	s.dedupOnce.Do(func() {
+		s.deduped, s.hasDirs = DeduplicateObjs(s.objs, true)
+	})
+	return s.deduped, s.hasDirs
 }
 
 func (s *directorySnapshot) lookup(name string) model.Obj {
@@ -656,6 +748,10 @@ func (s *directorySnapshot) lookup(name string) model.Obj {
 
 func (dc *directoryCache) GetSortedObjects(meta driver.Meta) []model.Obj {
 	return dc.snapshot(meta).objs
+}
+
+func (dc *directoryCache) GetDeduplicatedObjects(meta driver.Meta) ([]model.Obj, bool) {
+	return dc.snapshot(meta).deduplicated()
 }
 
 func (dc *directoryCache) snapshot(meta driver.Meta) *directorySnapshot {

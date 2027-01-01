@@ -32,10 +32,15 @@ func shouldCountDownload(req *http.Request) bool {
 }
 
 func shouldCountDownloadHertz(c *app.RequestContext) bool {
-	if string(c.Request.Method()) != http.MethodGet {
+	m := c.Request.Method()
+	if len(m) != 3 || (m[0] != 'G' && m[0] != 'g') || (m[1] != 'E' && m[1] != 'e') || (m[2] != 'T' && m[2] != 't') {
 		return false
 	}
-	rangeHeader := strings.TrimSpace(string(c.GetHeader("Range")))
+	rawRange := c.Request.Header.Peek("Range")
+	if len(rawRange) == 0 {
+		return true
+	}
+	rangeHeader := strings.TrimSpace(string(rawRange))
 	return rangeHeader == "" || strings.HasPrefix(rangeHeader, "bytes=0-")
 }
 
@@ -62,12 +67,7 @@ func Down(ctx context.Context, c *app.RequestContext) {
 		Proxy(ctx, c)
 		return
 	}
-	link, _, err := fs.Link(ctx, rawPath, model.LinkArgs{
-		IP:       c.ClientIP(),
-		Header:   common.CompatHeader(c),
-		Type:     c.Query("type"),
-		Redirect: true,
-	})
+	link, _, err := common.LinkHertz(ctx, c, rawPath, c.Query("type"), true)
 	if err != nil {
 		common.ErrorPage(c, err, 500)
 		return
@@ -94,7 +94,8 @@ func Proxy(ctx context.Context, c *app.RequestContext) {
 				return
 			}
 		}
-		if inm := string(c.GetHeader("If-None-Match")); inm != "" {
+		if rawINM := c.Request.Header.Peek("If-None-Match"); len(rawINM) > 0 {
+			inm := string(rawINM)
 			if etag, ok := op.Cache.GetCachedObjectETag(storage, rawPath); ok && cache.MatchesETag(inm, etag) {
 				op.Cache.RecordMetaNotModified()
 				c.Response.Header.Set("ETag", etag)
@@ -103,10 +104,7 @@ func Proxy(ctx context.Context, c *app.RequestContext) {
 				return
 			}
 		}
-		link, file, err := fs.Link(ctx, rawPath, model.LinkArgs{
-			Header: common.CompatHeader(c),
-			Type:   c.Query("type"),
-		})
+		link, file, err := common.LinkHertz(ctx, c, rawPath, c.Query("type"), false)
 		if err != nil {
 			common.ErrorPage(c, err, 500)
 			return
@@ -151,7 +149,8 @@ func proxy(ctx context.Context, c *app.RequestContext, link *model.Link, file mo
 	}
 
 	countDownload := shouldCountDownloadHertz(c)
-	isGET := string(c.Request.Method()) == http.MethodGet
+	m := c.Request.Method()
+	isGET := len(m) == 3 && (m[0] == 'G' || m[0] == 'g') && (m[1] == 'E' || m[1] == 'e') && (m[2] == 'T' || m[2] == 't')
 
 	streaming, err := common.ProxyHertz(ctx, c, link, file, func(writtenBytes int64) {
 		link.Close()
