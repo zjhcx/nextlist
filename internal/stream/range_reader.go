@@ -14,11 +14,20 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-const windowSize = utils.MB
+const (
+	windowSize      = utils.MB
+	smallWindowSize = 32 * utils.KB
+	smallThreshold  = 64 * utils.KB
+)
 
-var windowPool = sync.Pool{New: func() any {
-	return bufio.NewReaderSize(nil, windowSize)
-}}
+var (
+	windowPool = sync.Pool{New: func() any {
+		return bufio.NewReaderSize(nil, windowSize)
+	}}
+	smallWindowPool = sync.Pool{New: func() any {
+		return bufio.NewReaderSize(nil, smallWindowSize)
+	}}
+)
 
 var fallbackLog atomic.Uint64
 
@@ -41,17 +50,23 @@ func NewBufferedRangeReader(file io.ReaderAt, size int64) RangeReaderFunc {
 		if length == 0 {
 			return reader, nil
 		}
-		if err := mem.MemoryGrowCheck(windowSize); err != nil {
+		bufSize := uint64(windowSize)
+		pool := &windowPool
+		if length <= smallThreshold {
+			bufSize = smallWindowSize
+			pool = &smallWindowPool
+		}
+		if err := mem.MemoryGrowCheck(bufSize); err != nil {
 			if n := fallbackLog.Add(1); n <= 3 || n%1000 == 0 {
 				log.WithError(err).Warnf("range reader falling back to unbuffered reads (count: %d)", n)
 			}
 			return reader, nil
 		}
-		buffer := windowPool.Get().(*bufio.Reader)
+		buffer := pool.Get().(*bufio.Reader)
 		buffer.Reset(reader)
 		return &RateLimitReader{
 			Ctx:    ctx,
-			Reader: &bufferedRangeReader{buffer: buffer},
+			Reader: &bufferedRangeReader{buffer: buffer, pool: pool},
 		}, nil
 	}
 }
@@ -59,6 +74,7 @@ func NewBufferedRangeReader(file io.ReaderAt, size int64) RangeReaderFunc {
 // Each range owns its reader; callers close it after reading has stopped.
 type bufferedRangeReader struct {
 	buffer *bufio.Reader
+	pool   *sync.Pool
 }
 
 func (r *bufferedRangeReader) Read(p []byte) (int, error) {
@@ -71,8 +87,11 @@ func (r *bufferedRangeReader) Read(p []byte) (int, error) {
 func (r *bufferedRangeReader) Close() error {
 	if r.buffer != nil {
 		r.buffer.Reset(nil)
-		windowPool.Put(r.buffer)
+		if r.pool != nil {
+			r.pool.Put(r.buffer)
+		}
 		r.buffer = nil
+		r.pool = nil
 	}
 	return nil
 }

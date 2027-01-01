@@ -127,3 +127,37 @@ func TestSharingAccessConcurrent(t *testing.T) {
 		}
 	})
 }
+
+func TestGetSharingByIdCachesAndInvalidates(t *testing.T) {
+	u := &model.User{Username: "share-cache-user", Permission: 1 << 14}
+	if err := db.CreateUser(u); err != nil {
+		t.Fatal(err)
+	}
+	s := &model.Sharing{
+		SharingDB: &model.SharingDB{CreatorId: u.ID, MaxAccessed: 5, FilesRaw: `["/a"]`},
+		Files:     []string{"/a"},
+		Creator:   u,
+	}
+	if _, err := db.CreateSharing(s.SharingDB); err != nil {
+		t.Fatal(err)
+	}
+
+	got1, err := op.GetSharingById(s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got2, err := op.GetSharingById(s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got1 != got2 {
+		t.Fatal("expected second GetSharingById call to hit sharingCache")
+	}
+
+	if err := op.DeleteSharing(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := op.GetSharingById(s.ID); err == nil {
+		t.Fatal("expected error after DeleteSharing invalidated sharingCache")
+	}
+}

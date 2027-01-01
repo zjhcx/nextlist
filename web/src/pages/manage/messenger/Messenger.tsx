@@ -35,18 +35,34 @@ export const Messenger = () => {
     }),
   )
   const [received, setReceived] = createStore<Message[]>([])
+  let inFlight = false
   const get = async () => {
-    const resp = await getR()
-    handleRespWithoutNotify(resp, (msg) => {
-      setReceived(produce((msgs) => msgs.push(msg)))
-    })
+    if (document.hidden || inFlight) return
+    inFlight = true
+    try {
+      const resp = await getR()
+      handleRespWithoutNotify(resp, (msg) => {
+        setReceived(produce((msgs) => msgs.push(msg)))
+      })
+    } finally {
+      inFlight = false
+    }
   }
   const send = async () => {
     const resp = await sendR()
     handleRespWithNotifySuccess(resp)
   }
+  const onVisibilityChange = () => {
+    if (!document.hidden) {
+      get()
+    }
+  }
   const getInterval = setInterval(get, 1000)
-  onCleanup(() => clearInterval(getInterval))
+  document.addEventListener("visibilitychange", onVisibilityChange)
+  onCleanup(() => {
+    clearInterval(getInterval)
+    document.removeEventListener("visibilitychange", onVisibilityChange)
+  })
   return (
     <VStack spacing="$2" h="$full" alignItems="start">
       <VStack

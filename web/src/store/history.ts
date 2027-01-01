@@ -1,3 +1,4 @@
+import { unwrap } from "solid-js/store"
 import { shouldKeepState, ObjStore, objStore, State } from "~/store/obj"
 import { getGlobalPage, setGlobalPage } from "~/hooks"
 import { encodePath } from "~/utils"
@@ -8,7 +9,28 @@ interface History {
   scroll: number
 }
 
+const MAX_HISTORY_ENTRIES = 15
+
 export const HistoryMap = new Map<string, History>()
+
+const cloneSnapshot = (value: object) => {
+  const raw = unwrap(value)
+  try {
+    return structuredClone(raw)
+  } catch {
+    return JSON.parse(JSON.stringify(raw))
+  }
+}
+
+const touchHistory = (key: string, history: History) => {
+  HistoryMap.delete(key)
+  HistoryMap.set(key, history)
+  while (HistoryMap.size > MAX_HISTORY_ENTRIES) {
+    const oldestKey = HistoryMap.keys().next().value
+    if (oldestKey === undefined) break
+    HistoryMap.delete(oldestKey)
+  }
+}
 
 const waitForNextFrame = () => {
   return new Promise((resolve) => setTimeout(resolve))
@@ -20,12 +42,12 @@ export const getHistoryKey = (path: string, page?: number) => {
 }
 
 export const recordHistory = (path: string, page?: number) => {
-  const obj = JSON.parse(JSON.stringify(objStore))
   if (
     ![State.FetchingMore, State.Folder, State.File].includes(objStore.state)
   ) {
     return
   }
+  const obj = cloneSnapshot(objStore)
   if (objStore.state === State.FetchingMore) {
     obj.state = State.Folder
   }
@@ -35,7 +57,7 @@ export const recordHistory = (path: string, page?: number) => {
     page: page ?? getGlobalPage(),
     scroll: window.scrollY,
   }
-  HistoryMap.set(key, history)
+  touchHistory(key, history)
   console.log(`record history: [${key}]`)
 }
 
@@ -43,10 +65,11 @@ export const recoverHistory = async (path: string, page?: number) => {
   const key = getHistoryKey(path, page)
   const history = HistoryMap.get(key)
   if (!history) return
+  touchHistory(key, history)
   setGlobalPage(history.page)
   shouldKeepState() || ObjStore.setState(State.Initial)
   await waitForNextFrame()
-  ObjStore.set(JSON.parse(JSON.stringify(history.obj)))
+  ObjStore.set(cloneSnapshot(history.obj))
   await waitForNextFrame()
   window.scroll({ top: history.scroll })
 }

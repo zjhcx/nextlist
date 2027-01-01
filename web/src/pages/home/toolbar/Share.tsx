@@ -7,7 +7,6 @@ import {
   r,
   randomPwd,
 } from "~/utils"
-import { matchTemplate } from "~/utils/template"
 import { batch, createSignal, Match, onCleanup, Switch } from "solid-js"
 import {
   Button,
@@ -280,7 +279,8 @@ export const Share = () => {
                 loading={okLoading()}
                 onClick={async () => {
                   const resp = await ok()
-                  handleResp(resp, (data) => {
+                  handleResp(resp, async (data) => {
+                    const { matchTemplate } = await import("~/utils/template")
                     const templateData = makeTemplateData(data, {
                       site_title: getSetting("site_title"),
                     })

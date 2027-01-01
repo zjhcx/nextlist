@@ -9,22 +9,35 @@ import { useSelectWithMouse } from "./helper"
 
 const ImageLayout = (props: { images: StoreObj[] }) => {
   const t = useT()
-  const folders = createMemo(() => (
+  const indexedFolders = createMemo(() => {
+    const out: { obj: StoreObj; index: number }[] = []
+    for (let i = 0; i < objStore.objs.length; i++) {
+      const obj = objStore.objs[i]
+      if (obj.is_dir) out.push({ obj, index: i })
+    }
+    return out
+  })
+  const indexedImages = createMemo(() => {
+    const out: { obj: StoreObj; index: number }[] = []
+    for (let i = 0; i < objStore.objs.length; i++) {
+      const obj = objStore.objs[i]
+      if (obj.type === ObjType.IMAGE) out.push({ obj, index: i })
+    }
+    return out
+  })
+  const renderFolders = () => (
     <Grid
       w="$full"
       gap="$1"
       templateColumns="repeat(auto-fill, minmax(100px,1fr))"
       class="image-folders"
     >
-      <For each={objStore.objs.filter((obj) => obj.is_dir)}>
-        {(obj, i) => {
-          return <GridItem obj={obj} index={i()} />
-        }}
+      <For each={indexedFolders()}>
+        {(item) => <GridItem obj={item.obj} index={item.index} />}
       </For>
     </Grid>
-  ))
-  const { isMouseSupported, registerSelectContainer, captureContentMenu } =
-    useSelectWithMouse()
+  )
+  const { registerSelectContainer, captureContentMenu } = useSelectWithMouse()
   registerSelectContainer()
   return (
     <VStack
@@ -41,22 +54,20 @@ const ImageLayout = (props: { images: StoreObj[] }) => {
         </Box>
       </Show>
       <Show when={local["show_folder_in_image_view"] === "top"}>
-        {folders()}
+        {renderFolders()}
       </Show>
       <Show
         when={props.images.length > 0}
         fallback={<Heading m="$2">{t("home.no_images")}</Heading>}
       >
         <Flex w="$full" gap="$1" flexWrap="wrap" class="image-images">
-          <For each={objStore.objs}>
-            {(obj, i) => {
-              return <ImageItem obj={obj} index={i()} />
-            }}
+          <For each={indexedImages()}>
+            {(item) => <ImageItem obj={item.obj} index={item.index} />}
           </For>
         </Flex>
       </Show>
       <Show when={local["show_folder_in_image_view"] === "bottom"}>
-        {folders()}
+        {renderFolders()}
       </Show>
     </VStack>
   )

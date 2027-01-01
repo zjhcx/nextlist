@@ -37,22 +37,28 @@ function SidebarPanel() {
     }
   }
 
-  let rafId: number
+  let rafId = 0
+  const scheduleResetSidebar = () => {
+    cancelAnimationFrame(rafId)
+    rafId = requestAnimationFrame(resetSidebar)
+  }
 
   onMount(() => {
     const handler = folderTreeHandler()
     handler?.setPath(location.pathname)
-    rafId = requestAnimationFrame(resetSidebar)
-    window.addEventListener("resize", resetSidebar)
-    onCleanup(() => window.removeEventListener("resize", resetSidebar))
+    scheduleResetSidebar()
+    window.addEventListener("resize", scheduleResetSidebar)
+    onCleanup(() => {
+      cancelAnimationFrame(rafId)
+      window.removeEventListener("resize", scheduleResetSidebar)
+    })
   })
 
   createEffect(
     on(
       () => objStore.state,
       () => {
-        cancelAnimationFrame(rafId)
-        rafId = requestAnimationFrame(resetSidebar)
+        scheduleResetSidebar()
       },
     ),
   )

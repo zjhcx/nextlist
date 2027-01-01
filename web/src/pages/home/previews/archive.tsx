@@ -11,7 +11,6 @@ import {
   Icon,
   useColorMode,
 } from "@hope-ui/solid"
-import { Motion } from "solid-motionone"
 import {
   batch,
   createEffect,
@@ -87,78 +86,67 @@ const ListItem = (props: ListItemProps) => {
   const { isMouseSupported } = useSelectWithMouse()
   const filenameStyle = () => local["list_item_filename_overflow"]
   return (
-    <Motion.div
-      initial={{ opacity: 0, scale: 0.95 }}
-      animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: 0.2 }}
-      style={{
-        width: "100%",
+    <HStack
+      class="list-item viselect-item"
+      data-index={props.index}
+      w="$full"
+      p="$2"
+      rounded="$lg"
+      transition="background-color 150ms ease, transform 150ms ease"
+      _hover={{
+        transform: "scale(1.01)",
+        bgColor: hoverColor(),
+      }}
+      cursor={!isMouseSupported() ? "pointer" : "default"}
+      on:click={(_: MouseEvent) => {
+        if (props.obj.is_dir) {
+          props.jumpCallback()
+        } else if (!props.obj.is_dir && props.onFileClick) {
+          props.onFileClick()
+        }
+      }}
+      onContextMenu={(e: MouseEvent) => {
+        show(e, { props: props })
       }}
     >
-      <HStack
-        class="list-item viselect-item"
-        data-index={props.index}
-        w="$full"
-        p="$2"
-        rounded="$lg"
-        transition="all 0.3s"
-        _hover={{
-          transform: "scale(1.01)",
-          bgColor: hoverColor(),
-        }}
-        cursor={!isMouseSupported() ? "pointer" : "default"}
-        on:click={(_: MouseEvent) => {
-          if (props.obj.is_dir) {
-            props.jumpCallback()
-          } else if (!props.obj.is_dir && props.onFileClick) {
-            props.onFileClick()
-          }
-        }}
-        onContextMenu={(e: MouseEvent) => {
-          show(e, { props: props })
-        }}
-      >
-        <HStack class="name-box" spacing="$1" w={cols[0].w}>
-          <Icon
-            class="icon"
-            boxSize="$6"
-            color={getMainColor()}
-            as={getIconByObj(props.obj)}
-            mr="$1"
-          />
-          <Text
-            class="name"
-            css={{
-              wordBreak: "break-all",
-              whiteSpace: filenameStyle() === "multi_line" ? "unset" : "nowrap",
-              "overflow-x":
-                filenameStyle() === "scrollable" ? "auto" : "hidden",
-              textOverflow:
-                filenameStyle() === "ellipsis" ? "ellipsis" : "unset",
-              "scrollbar-width": "none", // firefox
-              "&::-webkit-scrollbar": {
-                // webkit
-                display: "none",
-              },
-            }}
-            title={props.obj.name}
-          >
-            {props.obj.name}
-          </Text>
-        </HStack>
-        <Text class="size" w={cols[1].w} textAlign={cols[1].textAlign as any}>
-          {getFileSize(props.obj.size)}
-        </Text>
+      <HStack class="name-box" spacing="$1" w={cols[0].w}>
+        <Icon
+          class="icon"
+          boxSize="$6"
+          color={getMainColor()}
+          as={getIconByObj(props.obj)}
+          mr="$1"
+        />
         <Text
-          class="modified"
-          display={{ "@initial": "none", "@md": "inline" }}
-          w={cols[2].w}
-          textAlign={cols[2].textAlign as any}
+          class="name"
+          css={{
+            wordBreak: "break-all",
+            whiteSpace: filenameStyle() === "multi_line" ? "unset" : "nowrap",
+            "overflow-x": filenameStyle() === "scrollable" ? "auto" : "hidden",
+            textOverflow: filenameStyle() === "ellipsis" ? "ellipsis" : "unset",
+            "scrollbar-width": "none", // firefox
+            "&::-webkit-scrollbar": {
+              // webkit
+              display: "none",
+            },
+          }}
+          title={props.obj.name}
         >
-          {formatDate(props.obj.modified)}
+          {props.obj.name}
         </Text>
       </HStack>
-    </Motion.div>
+      <Text class="size" w={cols[1].w} textAlign={cols[1].textAlign as any}>
+        {getFileSize(props.obj.size)}
+      </Text>
+      <Text
+        class="modified"
+        display={{ "@initial": "none", "@md": "inline" }}
+        w={cols[2].w}
+        textAlign={cols[2].textAlign as any}
+      >
+        {formatDate(props.obj.modified)}
+      </Text>
+    </HStack>
   )
 }
 

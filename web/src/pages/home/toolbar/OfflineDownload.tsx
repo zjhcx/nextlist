@@ -8,10 +8,8 @@ import {
   r,
   handleResp,
 } from "~/utils"
-import { createSignal, onCleanup, onMount } from "solid-js"
+import { createSignal, onCleanup } from "solid-js"
 import { PResp } from "~/types"
-import bencode from "bencode"
-import crypto from "crypto-js"
 
 const deletePolicies = [
   "upload_download_stream",
@@ -29,7 +27,11 @@ function utf8Decode(data: Uint8Array): string {
   return utf8Decoder.decode(data)
 }
 
-function toMagnetUrl(torrentBuffer: Uint8Array) {
+async function toMagnetUrl(torrentBuffer: Uint8Array) {
+  const [{ default: bencode }, { default: crypto }] = await Promise.all([
+    import("bencode"),
+    import("crypto-js"),
+  ])
   const data = bencode.decode(torrentBuffer as any)
   const infoEncode = bencode.encode(data.info) as unknown as Uint8Array
 
@@ -63,19 +65,23 @@ export const OfflineDownload = () => {
   const [deletePolicy, setDeletePolicy] = createSignal<DeletePolicy>(
     "upload_download_stream",
   )
-  onMount(async () => {
+  let toolsLoaded = false
+  const loadTools = async () => {
+    if (toolsLoaded) return
+    toolsLoaded = true
     const resp = await reqTool()
     handleResp(resp, (data) => {
       setTools(data)
       setTool(data[0])
     })
-  })
+  }
 
   const { isOpen, onOpen, onClose } = createDisclosure()
   const [loading, ok] = useFetch(offlineDownload)
   const { pathname } = useRouter()
   const handler = (name: string) => {
     if (name === "offline_download") {
+      loadTools()
       onOpen()
     }
   }
@@ -96,7 +102,7 @@ export const OfflineDownload = () => {
         if (file.name.toLowerCase().endsWith(".torrent")) {
           try {
             const buffer = await file.arrayBuffer()
-            values.push(toMagnetUrl(new Uint8Array(buffer)))
+            values.push(await toMagnetUrl(new Uint8Array(buffer)))
           } catch (err) {
             console.error("Failed to convert torrent file to magnet link:", err)
           }

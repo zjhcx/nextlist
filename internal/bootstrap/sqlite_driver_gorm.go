@@ -9,5 +9,5 @@ import (
 
 func openSQLite(dsn string) gorm.Dialector {
 	return sqlite.Open(appendDSNParams(dsn,
-		"_journal=WAL&_vacuum=incremental&_busy_timeout=10000&_synchronous=NORMAL&_txlock=immediate"))
+		"_journal=WAL&_vacuum=incremental&_busy_timeout=10000&_synchronous=NORMAL&_cache_size=-2000&_txlock=immediate"))
 }

@@ -41,6 +41,7 @@ func NewCacheManager() *CacheManager {
 			StaleTTL:       policy.ListStaleTTL,
 			MaxConcurrency: policy.MaxConcurrency,
 			RefreshTimeout: policy.RefreshTimeout,
+			MaxEntries:     4096,
 			OnRefreshError: func(key string, err error) {
 				log.Debugf("dir cache background refresh failed for %s: %v", key, err)
 			},
@@ -50,20 +51,43 @@ func NewCacheManager() *CacheManager {
 			StaleTTL:       policy.MetaStaleTTL,
 			MaxConcurrency: policy.MaxConcurrency,
 			RefreshTimeout: policy.RefreshTimeout,
+			MaxEntries:     16384,
 			OnRefreshError: func(key string, err error) {
 				log.Debugf("meta cache background refresh failed for %s: %v", key, err)
 			},
 		}),
-		linkCache: cache.NewTypedCache[*objWithLink](policy.LinkTTL),
+		linkCache: newBoundedLinkCache(policy.LinkTTL, 8192),
 		deleteCache: cache.NewSWRCache[struct{}](cache.SWROptions{
-			TTL:      policy.DeleteTTL,
-			StaleTTL: 0,
+			TTL:        policy.DeleteTTL,
+			StaleTTL:   0,
+			MaxEntries: 8192,
 		}),
 		linkSem:      linkSem,
-		userCache:    cache.NewKeyedCache[*model.User](time.Hour),
+		userCache:    newBoundedUserCache(time.Hour, 4096),
 		settingCache: cache.NewKeyedCache[any](time.Hour),
 		detailCache:  cache.NewKeyedCache[*model.StorageDetails](time.Minute * 30),
 	}
+}
+
+func newBoundedLinkCache(ttl time.Duration, maxEntries int) *cache.TypedCache[*objWithLink] {
+	c := cache.NewTypedCache[*objWithLink](ttl)
+	c.SetMaxEntries(maxEntries)
+	return c
+}
+
+func newBoundedUserCache(ttl time.Duration, maxEntries int) *cache.KeyedCache[*model.User] {
+	c := cache.NewKeyedCache[*model.User](ttl)
+	c.SetMaxEntries(maxEntries)
+	return c
+}
+
+// ApplyLowMemoryLimits tightens in-memory cache entry caps for memory-constrained hosts.
+func (cm *CacheManager) ApplyLowMemoryLimits() {
+	cm.dirCache.SetMaxEntries(1024)
+	cm.objMetaCache.SetMaxEntries(4096)
+	cm.deleteCache.SetMaxEntries(2048)
+	cm.linkCache.SetMaxEntries(2048)
+	cm.userCache.SetMaxEntries(1024)
 }
 
 // global instance

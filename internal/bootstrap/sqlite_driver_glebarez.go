@@ -14,5 +14,5 @@ func openSQLite(dsn string) gorm.Dialector {
 	// Both builds also set _txlock=immediate so write transactions acquire the
 	// RESERVED lock upfront instead of hitting SHARED->RESERVED upgrade deadlocks.
 	return sqlite.Open(appendDSNParams(dsn,
-		"_pragma=journal_mode(WAL)&_pragma=auto_vacuum(incremental)&_pragma=busy_timeout(10000)&_pragma=synchronous(NORMAL)&_txlock=immediate"))
+		"_pragma=journal_mode(WAL)&_pragma=auto_vacuum(incremental)&_pragma=busy_timeout(10000)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-2000)&_pragma=journal_size_limit(16777216)&_pragma=temp_store(MEMORY)&_txlock=immediate"))
 }

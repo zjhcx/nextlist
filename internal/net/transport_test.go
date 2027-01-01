@@ -1,10 +1,15 @@
 package net
 
 import (
+	"context"
 	"errors"
+	gonet "net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 )
 
 func TestNewOptimizedTransport(t *testing.T) {
@@ -47,5 +52,44 @@ func TestSafeTransportLiteralIP(t *testing.T) {
 	_, err = tr.RoundTrip(req)
 	if !errors.Is(err, ErrCloudMetadataEndpoint) {
 		t.Fatalf("err = %v, want ErrCloudMetadataEndpoint", err)
+	}
+}
+
+func TestNewOptimizedTransportLowMemory(t *testing.T) {
+	prev := conf.GetEffectiveMemoryTotal()
+	t.Cleanup(func() { conf.SetEffectiveMemoryTotal(prev) })
+	conf.SetEffectiveMemoryTotal(256 << 20)
+
+	tr := NewOptimizedTransport(false)
+	if tr.MaxIdleConns != 32 || tr.MaxIdleConnsPerHost != 8 {
+		t.Fatalf("idle conns = %d/%d, want 32/8", tr.MaxIdleConns, tr.MaxIdleConnsPerHost)
+	}
+	if tr.ReadBufferSize != 16*1024 || tr.WriteBufferSize != 16*1024 {
+		t.Fatalf("buffers = %d/%d, want 16384/16384", tr.ReadBufferSize, tr.WriteBufferSize)
+	}
+}
+
+func TestSafeDialContextBlocksMetadataIP(t *testing.T) {
+	dial := safeDialContext(&gonet.Dialer{})
+	_, err := dial(context.Background(), "tcp", "169.254.169.254:80")
+	if !errors.Is(err, ErrCloudMetadataEndpoint) {
+		t.Fatalf("err = %v, want ErrCloudMetadataEndpoint", err)
+	}
+}
+
+func TestRequestHttpCapsErrorBody(t *testing.T) {
+	big := strings.Repeat("x", 128*1024)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(big))
+	}))
+	defer srv.Close()
+
+	_, err := RequestHttp(context.Background(), http.MethodGet, nil, srv.URL)
+	if err == nil {
+		t.Fatal("expected error for HTTP 500")
+	}
+	if len(err.Error()) > 65*1024 {
+		t.Fatalf("error body was not capped: len=%d", len(err.Error()))
 	}
 }

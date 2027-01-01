@@ -92,16 +92,25 @@ export const applyAppearancePalette = (theme: string, dark: boolean) => {
 
 export function AppearanceBackground() {
   createEffect(() => {
-    const root = document.documentElement.style
+    const docEl = document.documentElement
+    const root = docEl.style
+    const blur = number("blur", 0, 32)
     root.setProperty("--card-opacity", `${cardOpacity()}%`)
     root.setProperty("--component-opacity", `${componentOpacity()}%`)
-    root.setProperty("--glass-blur", `${number("blur", 0, 32)}px`)
+    root.setProperty("--glass-blur", `${blur}px`)
+    if (blur > 0) {
+      docEl.dataset.glassBlur = "on"
+    } else {
+      delete docEl.dataset.glassBlur
+    }
   })
   onCleanup(() => {
-    const root = document.documentElement.style
+    const docEl = document.documentElement
+    const root = docEl.style
     root.removeProperty("--card-opacity")
     root.removeProperty("--component-opacity")
     root.removeProperty("--glass-blur")
+    delete docEl.dataset.glassBlur
   })
   return (
     <div

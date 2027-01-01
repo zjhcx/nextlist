@@ -125,7 +125,7 @@ func GetMetaByPath(path string) (*model.Meta, error) {
 
 func cacheMeta(path string, meta *model.Meta) {
 	if meta == nil {
-		metaCache.Set(path, nil)
+		metaCache.Set(path, nil, cache.WithEx[*model.Meta](5*time.Minute))
 	} else {
 		metaCache.Set(path, meta, cache.WithEx[*model.Meta](time.Hour))
 	}

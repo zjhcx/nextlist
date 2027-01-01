@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"fmt"
 	stdlog "log"
+	"runtime"
 	"strings"
 	"time"
 
@@ -39,9 +40,11 @@ func InitDB() {
 	}
 	var dB *gorm.DB
 	var err error
+	inMemorySQLite := false
 	if flags.Dev {
 		dB, err = gorm.Open(openSQLite("file::memory:?cache=shared"), gormConfig)
 		conf.Conf.Database.Type = "sqlite3"
+		inMemorySQLite = true
 	} else {
 		database := conf.Conf.Database
 		switch database.Type {
@@ -83,7 +86,35 @@ func InitDB() {
 	if err != nil {
 		log.Fatalf("failed to connect database:%s", err.Error())
 	}
+	if conf.Conf.Database.Type == "sqlite3" {
+		if err := configureSQLiteDB(dB, inMemorySQLite); err != nil {
+			log.WithError(err).Warn("failed to apply SQLite tuning")
+		}
+	}
 	db.Init(dB)
+}
+
+func configureSQLiteDB(dB *gorm.DB, inMemory bool) error {
+	if err := dB.Exec("PRAGMA journal_size_limit = 16777216;").Error; err != nil {
+		return err
+	}
+	if err := dB.Exec("PRAGMA temp_store = MEMORY;").Error; err != nil {
+		return err
+	}
+	sqlDB, err := dB.DB()
+	if err != nil {
+		return err
+	}
+	if inMemory {
+		sqlDB.SetMaxOpenConns(1)
+		sqlDB.SetMaxIdleConns(1)
+		return nil
+	}
+	maxOpen := min(max(runtime.GOMAXPROCS(0), 2), 4)
+	sqlDB.SetMaxOpenConns(maxOpen)
+	sqlDB.SetMaxIdleConns(2)
+	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
+	return nil
 }
 
 // appendDSNParams appends SQLite DSN query parameters while keeping the ones

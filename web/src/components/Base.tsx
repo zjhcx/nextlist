@@ -113,10 +113,8 @@ export const BoxWithFullScreen = (
       top={0}
       left={0}
       zIndex={isFullView() ? "$modal" : undefined}
-      transition="all 0.2s ease-in-out"
-      css={{
-        backdropFilter: isFullView() ? "blur(5px)" : undefined,
-      }}
+      transition="opacity 0.2s ease-in-out"
+      classList={{ "glass-overlay-blur": isFullView() }}
     >
       {props.children}
       <VStack

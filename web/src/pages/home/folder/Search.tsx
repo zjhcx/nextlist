@@ -25,7 +25,6 @@ import {
   Show,
   Switch,
 } from "solid-js"
-import Mark from "mark.js"
 import {
   FullLoading,
   LinkWithBase,
@@ -92,19 +91,32 @@ import { getIconByObj } from "~/utils/icon"
 //   }
 // }
 
+let markPromise: Promise<typeof import("mark.js")> | undefined
+const getMark = () => {
+  if (!markPromise) {
+    markPromise = import("mark.js").then((m: any) => m.default ?? m)
+  }
+  return markPromise
+}
+
 function NodeName(props: { keywords: string; name: string }) {
-  let ref: HTMLSpanElement
+  let ref: HTMLSpanElement | undefined
+  let active = true
+  onCleanup(() => {
+    active = false
+  })
   onMount(() => {
-    // const highlighter = new MarkKeywords({
-    //   root: ref!,
-    //   style: `background-color: var(--hope-colors-info5); border-radius: var(--hope-radii-md); margin: 0 1px; padding: 0 1px;`,
-    // })
-    // highlighter.light(props.keywords)
-    const mark = new Mark(ref!)
-    mark.mark(props.keywords, {
-      separateWordSearch: true,
-      diacritics: true,
-    })
+    if (!props.keywords.trim()) return
+    getMark()
+      .then((Mark) => {
+        if (!active || !ref) return
+        const mark = new Mark(ref)
+        mark.mark(props.keywords, {
+          separateWordSearch: true,
+          diacritics: true,
+        })
+      })
+      .catch(() => {})
   })
   return (
     <hope.span

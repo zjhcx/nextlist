@@ -107,54 +107,80 @@ export const Tasks = (props: TasksProps) => {
       return (orderReverse() ? -1 : 1) * sorter[orderBy()](a, b)
     }
   })
+  let inFlight = false
   const refresh = async () => {
-    const resp = await get()
-    handleResp(resp, (data) => {
-      const fetchTime = new Date().getTime()
-      const curFetchTimeMap: Record<string, number> = {}
-      const prevFetchTimeMap: Record<string, number | undefined> = {}
-      const curProgressMap: Record<string, number> = {}
-      const prevProgressMap: Record<string, number | undefined> = {}
-      const taskLocalMap: Record<string, TaskLocal> = {}
-      for (const task of tasks()) {
-        curFetchTimeMap[task.id] = task.curFetchTime
-        prevFetchTimeMap[task.id] = task.prevFetchTime
-        curProgressMap[task.id] = task.progress
-        prevProgressMap[task.id] = task.prevProgress
-        taskLocalMap[task.id] = task.local
-      }
-      setTasks(
-        data
-          ?.map((task) => {
-            let prevFetchTime: number | undefined
-            let prevProgress: number | undefined
-            if (task.progress === curProgressMap[task.id]) {
-              prevFetchTime = prevFetchTimeMap[task.id] // may be undefined
-              prevProgress = prevProgressMap[task.id] // may be undefined
-            } else {
-              prevFetchTime = curFetchTimeMap[task.id]
-              prevProgress = curProgressMap[task.id]
-            }
-            const taskLocal = taskLocalMap[task.id] ?? {
-              selected: false,
-              expanded: false,
-            }
-            return {
-              ...task,
-              curFetchTime: fetchTime,
-              prevFetchTime: prevFetchTime,
-              prevProgress: prevProgress,
-              local: taskLocal,
-            }
-          })
-          .sort(curSorter()) ?? [],
-      )
-    })
+    if (inFlight) return
+    inFlight = true
+    try {
+      const resp = await get()
+      handleResp(resp, (data) => {
+        const fetchTime = new Date().getTime()
+        const prevMap = new Map<string, TaskAttribute>()
+        for (const task of tasks()) {
+          prevMap.set(task.id, task)
+        }
+        setTasks(
+          data
+            ?.map((task) => {
+              const prev = prevMap.get(task.id)
+              if (
+                prev &&
+                prev.state === task.state &&
+                prev.progress === task.progress &&
+                prev.status === task.status &&
+                prev.error === task.error &&
+                prev.end_time === task.end_time &&
+                prev.total_bytes === task.total_bytes &&
+                prev.name === task.name &&
+                prev.start_time === task.start_time
+              ) {
+                return prev
+              }
+              let prevFetchTime: number | undefined
+              let prevProgress: number | undefined
+              if (prev && task.progress === prev.progress) {
+                prevFetchTime = prev.prevFetchTime
+                prevProgress = prev.prevProgress
+              } else if (prev) {
+                prevFetchTime = prev.curFetchTime
+                prevProgress = prev.progress
+              }
+              const taskLocal = prev?.local ?? {
+                selected: false,
+                expanded: false,
+              }
+              return {
+                ...task,
+                curFetchTime: fetchTime,
+                prevFetchTime: prevFetchTime,
+                prevProgress: prevProgress,
+                local: taskLocal,
+              }
+            })
+            .sort(curSorter()) ?? [],
+        )
+      })
+    } finally {
+      inFlight = false
+    }
   }
   refresh()
   if (props.done === "undone") {
-    const interval = setInterval(refresh, 2000)
-    onCleanup(() => clearInterval(interval))
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        refresh()
+      }
+    }, 2000)
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        refresh()
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    onCleanup(() => {
+      clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    })
   }
   const [clearDoneLoading, clearDone] = useFetch((): PEmptyResp =>
     r.post(`/task/${props.type}/clear_done`),
@@ -187,35 +213,28 @@ export const Tasks = (props: TasksProps) => {
     return tasks().filter(taskFilter())
   })
   const allSelected = createMemo(() =>
-    filteredTask()
-      .map((task) => task.local.selected)
-      .every(Boolean),
+    filteredTask().every((task) => task.local.selected),
   )
   const isIndeterminate = createMemo(
-    () =>
-      filteredTask()
-        .map((task) => task.local.selected)
-        .some(Boolean) && !allSelected(),
+    () => filteredTask().some((task) => task.local.selected) && !allSelected(),
   )
   const selectAll = (v: boolean) =>
     setTasks(
       tasks().map((task) => {
-        if (taskFilter()(task)) {
-          task.local.selected = v
+        if (taskFilter()(task) && task.local.selected !== v) {
+          return { ...task, local: { ...task.local, selected: v } }
         }
         return task
       }),
     )
   const allExpanded = createMemo(() =>
-    filteredTask()
-      .map((task) => task.local.expanded)
-      .every(Boolean),
+    filteredTask().every((task) => task.local.expanded),
   )
   const expandAll = (v: boolean) =>
     setTasks(
       tasks().map((task) => {
-        if (taskFilter()(task)) {
-          task.local.expanded = v
+        if (taskFilter()(task) && task.local.expanded !== v) {
+          return { ...task, local: { ...task.local, expanded: v } }
         }
         return task
       }),
@@ -272,7 +291,7 @@ export const Tasks = (props: TasksProps) => {
       setTasks(
         tasks().map((t) => {
           if (t.id === id) {
-            t.local = l
+            return { ...t, local: l }
           }
           return t
         }),
@@ -421,9 +440,11 @@ export const Tasks = (props: TasksProps) => {
             </Button>
           </Flex>
         </HStack>
-        {curTasks().map((task) => (
-          <Task {...task} {...props} setLocal={getLocalSetter(task.id)} />
-        ))}
+        <For each={curTasks()}>
+          {(task) => (
+            <Task {...task} {...props} setLocal={getLocalSetter(task.id)} />
+          )}
+        </For>
       </VStack>
       <Paginator
         total={filteredTask().length}

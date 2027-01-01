@@ -10,12 +10,13 @@ import {
 import { layout } from "~/store"
 import { ContextMenu } from "./context-menu"
 import { Pager } from "./Pager"
-import { useLink, useT } from "~/hooks"
+import { useLink } from "~/hooks"
 import { objStore, local } from "~/store"
 import { ObjType } from "~/types"
 import { bus } from "~/utils"
 import type { LightGallery } from "lightgallery/lightgallery"
 import { Search } from "./Search"
+import { FolderItemProvider } from "./context"
 
 const ListLayout = lazy(() => import("./List"))
 const GridLayout = lazy(() => import("./Grid"))
@@ -88,9 +89,8 @@ const Folder = () => {
     bus.off("gallery")
     dynamicGallery?.destroy()
   })
-  const t = useT()
   return (
-    <>
+    <FolderItemProvider>
       <Switch>
         <Match when={layout() === "list"}>
           <ListLayout />
@@ -105,7 +105,7 @@ const Folder = () => {
       <Pager />
       <Search />
       <ContextMenu />
-    </>
+    </FolderItemProvider>
   )
 }
 
