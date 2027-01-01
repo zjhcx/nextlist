@@ -22,7 +22,13 @@ import {
 import { Paginator } from "~/components"
 import { useFetch, useT } from "~/hooks"
 import { PEmptyResp, PResp, TaskInfo } from "~/types"
-import { handleResp, notify, r } from "~/utils"
+import {
+  computeAdaptivePollDelay,
+  handleResp,
+  notify,
+  r,
+  subscribeEnvironmentChange,
+} from "~/utils"
 import { TaskCol, cols, Task, TaskOrderBy, TaskLocal } from "./Task"
 import { me } from "~/store"
 
@@ -108,16 +114,26 @@ export const Tasks = (props: TasksProps) => {
     }
   })
   let inFlight = false
-  const refresh = async () => {
-    if (inFlight) return
+  let lastDurationMs = 50
+  let lastChanged = false
+  let idleStreak = 0
+  const refresh = async (): Promise<boolean> => {
+    if (inFlight) return false
     inFlight = true
+    const startedAt =
+      typeof performance !== "undefined" ? performance.now() : Date.now()
+    let changed = false
     try {
       const resp = await get()
       handleResp(resp, (data) => {
         const fetchTime = new Date().getTime()
+        const prevList = tasks()
         const prevMap = new Map<string, TaskAttribute>()
-        for (const task of tasks()) {
+        for (const task of prevList) {
           prevMap.set(task.id, task)
+        }
+        if ((data?.length ?? 0) !== prevList.length) {
+          changed = true
         }
         setTasks(
           data
@@ -136,6 +152,7 @@ export const Tasks = (props: TasksProps) => {
               ) {
                 return prev
               }
+              changed = true
               let prevFetchTime: number | undefined
               let prevProgress: number | undefined
               if (prev && task.progress === prev.progress) {
@@ -160,27 +177,56 @@ export const Tasks = (props: TasksProps) => {
             .sort(curSorter()) ?? [],
         )
       })
+      return changed
     } finally {
+      const endedAt =
+        typeof performance !== "undefined" ? performance.now() : Date.now()
+      lastDurationMs = Math.max(1, endedAt - startedAt)
+      lastChanged = changed
+      idleStreak = changed ? 0 : idleStreak + 1
       inFlight = false
     }
   }
-  refresh()
   if (props.done === "undone") {
-    const interval = setInterval(() => {
-      if (!document.hidden) {
-        refresh()
-      }
-    }, 2000)
-    const onVisibilityChange = () => {
-      if (!document.hidden) {
-        refresh()
-      }
+    let disposed = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const scheduleNext = () => {
+      if (disposed || document.hidden) return
+      if (timer !== undefined) clearTimeout(timer)
+      const delay = computeAdaptivePollDelay({
+        lastDurationMs,
+        changed: lastChanged,
+        idleStreak,
+      })
+      timer = setTimeout(async () => {
+        timer = undefined
+        if (disposed || document.hidden) return
+        await refresh()
+        scheduleNext()
+      }, delay)
     }
-    document.addEventListener("visibilitychange", onVisibilityChange)
+    refresh().finally(scheduleNext)
+    const onEnvOrVisibilityChange = () => {
+      if (document.hidden) {
+        if (timer !== undefined) {
+          clearTimeout(timer)
+          timer = undefined
+        }
+        return
+      }
+      idleStreak = 0
+      refresh().finally(scheduleNext)
+    }
+    document.addEventListener("visibilitychange", onEnvOrVisibilityChange)
+    const unsubscribeEnv = subscribeEnvironmentChange(onEnvOrVisibilityChange)
     onCleanup(() => {
-      clearInterval(interval)
-      document.removeEventListener("visibilitychange", onVisibilityChange)
+      disposed = true
+      if (timer !== undefined) clearTimeout(timer)
+      unsubscribeEnv()
+      document.removeEventListener("visibilitychange", onEnvOrVisibilityChange)
     })
+  } else {
+    refresh()
   }
   const [clearDoneLoading, clearDone] = useFetch((): PEmptyResp =>
     r.post(`/task/${props.type}/clear_done`),

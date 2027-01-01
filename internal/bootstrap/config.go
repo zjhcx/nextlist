@@ -14,7 +14,6 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/caarlos0/env/v9"
-	"github.com/shirou/gopsutil/v4/mem"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -105,31 +104,28 @@ func InitConfig() {
 		net.DefaultConcurrencyLimit = &net.ConcurrencyLimit{Limit: uint32(conf.Conf.MaxConcurrency)}
 	}
 
-	memStat, _ := mem.VirtualMemory()
-	if memStat != nil {
-		effectiveTotal := detectEffectiveMemoryLimit(memStat.Total)
-		conf.SetEffectiveMemoryTotal(effectiveTotal)
-		applyAutoGoMemLimit(effectiveTotal)
-		if effectiveTotal > 0 && effectiveTotal <= lowMemoryThreshold {
-			op.Cache.ApplyLowMemoryLimits()
-		}
-		log.Infof("total memory: %dMB (effective: %dMB), available: %dMB", memStat.Total>>20, effectiveTotal>>20, memStat.Available>>20)
+	profile := conf.RefreshRuntimeProfile()
+	applyAutoGoMemLimit(profile)
+	op.Cache.ConfigureFromProfile(profile)
+	utils.SetIoBufferSize(profile.StreamCopyBufferSize)
+	if profile.EffectiveMemory > 0 {
+		log.Infof("total memory: %dMB (effective: %dMB), available: %dMB",
+			profile.HostMemory>>20, profile.EffectiveMemory>>20, profile.AvailableMemory>>20)
 		if conf.Conf.MinFreeMemory < 0 {
 			conf.MinFreeMemory = 0
 			log.Info("disable memory cache")
 		} else {
-			if conf.Conf.MinFreeMemory < 16 {
-				t := (effectiveTotal >> 20) / 10
-				conf.MinFreeMemory = max(16, min(t, 1024)) << 20
+			if conf.Conf.MinFreeMemory <= 0 {
+				conf.MinFreeMemory = max(uint64(profile.PageSize)*1024, profile.EffectiveMemory/10)
 			} else {
 				conf.MinFreeMemory = uint64(conf.Conf.MinFreeMemory) << 20
 			}
 			log.Infof("min free memory: %dMB", conf.MinFreeMemory>>20)
 		}
 
-		if conf.Conf.MaxBlockLimit < 4 {
-			t := (effectiveTotal >> 20) * 3 / 100
-			conf.MaxBlockLimit = max(4, min(uint64(t), 64)) << 20
+		if conf.Conf.MaxBlockLimit <= 0 {
+			perCoreShare := profile.EffectiveMemory / uint64(max(1, profile.CPUCores)*32)
+			conf.MaxBlockLimit = max(uint64(profile.PageSize)*256, perCoreShare)
 		} else {
 			conf.MaxBlockLimit = uint64(conf.Conf.MaxBlockLimit) << 20
 		}

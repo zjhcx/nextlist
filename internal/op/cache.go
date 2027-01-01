@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/cache"
+	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
@@ -29,19 +30,20 @@ type CacheManager struct {
 }
 
 func NewCacheManager() *CacheManager {
+	profile := conf.ActiveRuntimeProfile()
 	policy := cache.DefaultTTLPolicy()
 	var linkSem chan struct{}
 	if policy.MaxConcurrency > 0 {
 		linkSem = make(chan struct{}, policy.MaxConcurrency)
 	}
-	return &CacheManager{
+	cm := &CacheManager{
 		ttlPolicy: policy,
 		dirCache: cache.NewSWRCache[*directoryCache](cache.SWROptions{
 			TTL:            policy.ListTTL,
 			StaleTTL:       policy.ListStaleTTL,
 			MaxConcurrency: policy.MaxConcurrency,
 			RefreshTimeout: policy.RefreshTimeout,
-			MaxEntries:     4096,
+			MaxEntries:     profile.DirCacheEntries,
 			OnRefreshError: func(key string, err error) {
 				log.Debugf("dir cache background refresh failed for %s: %v", key, err)
 			},
@@ -51,47 +53,45 @@ func NewCacheManager() *CacheManager {
 			StaleTTL:       policy.MetaStaleTTL,
 			MaxConcurrency: policy.MaxConcurrency,
 			RefreshTimeout: policy.RefreshTimeout,
-			MaxEntries:     16384,
+			MaxEntries:     profile.ObjMetaCacheEntries,
 			OnRefreshError: func(key string, err error) {
 				log.Debugf("meta cache background refresh failed for %s: %v", key, err)
 			},
 		}),
-		linkCache: newBoundedLinkCache(policy.LinkTTL, 8192),
+		linkCache: cache.NewTypedCache[*objWithLink](policy.LinkTTL),
 		deleteCache: cache.NewSWRCache[struct{}](cache.SWROptions{
 			TTL:        policy.DeleteTTL,
 			StaleTTL:   0,
-			MaxEntries: 8192,
+			MaxEntries: profile.DeleteCacheEntries,
 		}),
 		linkSem:      linkSem,
-		userCache:    newBoundedUserCache(time.Hour, 4096),
+		userCache:    cache.NewKeyedCache[*model.User](time.Hour),
 		settingCache: cache.NewKeyedCache[any](time.Hour),
 		detailCache:  cache.NewKeyedCache[*model.StorageDetails](time.Minute * 30),
 	}
+	cm.ConfigureFromProfile(profile)
+	return cm
 }
 
-func newBoundedLinkCache(ttl time.Duration, maxEntries int) *cache.TypedCache[*objWithLink] {
-	c := cache.NewTypedCache[*objWithLink](ttl)
-	c.SetMaxEntries(maxEntries)
-	return c
-}
-
-func newBoundedUserCache(ttl time.Duration, maxEntries int) *cache.KeyedCache[*model.User] {
-	c := cache.NewKeyedCache[*model.User](ttl)
-	c.SetMaxEntries(maxEntries)
-	return c
-}
-
-// ApplyLowMemoryLimits tightens in-memory cache entry caps for memory-constrained hosts.
-func (cm *CacheManager) ApplyLowMemoryLimits() {
-	cm.dirCache.SetMaxEntries(1024)
-	cm.objMetaCache.SetMaxEntries(4096)
-	cm.deleteCache.SetMaxEntries(2048)
-	cm.linkCache.SetMaxEntries(2048)
-	cm.userCache.SetMaxEntries(1024)
+// ConfigureFromProfile scales all in-memory cache entry caps dynamically from
+// the supplied RuntimeProfile, trimming excess entries immediately when live
+// free memory tightens.
+func (cm *CacheManager) ConfigureFromProfile(p conf.RuntimeProfile) {
+	cm.dirCache.SetMaxEntries(p.DirCacheEntries)
+	cm.objMetaCache.SetMaxEntries(p.ObjMetaCacheEntries)
+	cm.linkCache.SetMaxEntries(p.LinkCacheEntries)
+	cm.deleteCache.SetMaxEntries(p.DeleteCacheEntries)
+	cm.userCache.SetMaxEntries(p.UserCacheEntries)
+	cm.settingCache.SetMaxEntries(p.SettingCacheEntries)
+	cm.detailCache.SetMaxEntries(p.DetailCacheEntries)
 }
 
 // global instance
-var Cache = NewCacheManager()
+var Cache = func() *CacheManager {
+	cm := NewCacheManager()
+	cache.RegisterRebalance(cm.ConfigureFromProfile)
+	return cm
+}()
 
 // GetTTLPolicy returns a copy of the active cache TTL policy.
 func (cm *CacheManager) GetTTLPolicy() cache.TTLPolicy {

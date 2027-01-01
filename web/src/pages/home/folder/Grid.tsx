@@ -22,6 +22,11 @@ const GridLayout = () => {
         class="viselect-container"
         w="$full"
         gap="$1"
+        style={{
+          "--grid-item-intrinsic-height": `${
+            (parseInt(local["grid_item_size"]) || 90) + 34
+          }px`,
+        }}
         templateColumns={`repeat(auto-fill, minmax(${
           parseInt(local["grid_item_size"]) + 20
         }px,1fr))`}

@@ -3,11 +3,17 @@
 package bootstrap
 
 import (
+	"fmt"
+
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
 
 func openSQLite(dsn string) gorm.Dialector {
-	return sqlite.Open(appendDSNParams(dsn,
-		"_journal=WAL&_vacuum=incremental&_busy_timeout=10000&_synchronous=NORMAL&_cache_size=-2000&_txlock=immediate"))
+	t := computeSQLiteTuning(dsn)
+	params := fmt.Sprintf(
+		"_journal=WAL&_vacuum=incremental&_busy_timeout=10000&_synchronous=NORMAL&_cache_size=-%d&_txlock=immediate",
+		t.CacheSizeKiB,
+	)
+	return sqlite.Open(appendDSNParams(dsn, params))
 }

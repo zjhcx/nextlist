@@ -316,7 +316,11 @@ func RequestHttp(ctx context.Context, httpMethod string, headerOverride http.Hea
 			defer gzipReader.Close()
 			reader = gzipReader
 		}
-		all, _ := io.ReadAll(io.LimitReader(reader, 64*1024))
+		errCap := conf.ActiveRuntimeProfile().MaxErrorBodyBytes
+		if errCap <= 0 {
+			errCap = 64 * 1024
+		}
+		all, _ := io.ReadAll(io.LimitReader(reader, errCap))
 		msg := string(all)
 		log.Debugln(msg)
 		return nil, fmt.Errorf("http request [%s] failure,status: %w response:%s", URL, HttpStatusCodeError(res.StatusCode), msg)
@@ -346,8 +350,6 @@ func HttpClient() *http.Client {
 	})
 	return httpClient
 }
-
-const lowMemoryTransportThreshold uint64 = 512 << 20
 
 func safeDialContext(dialer *gonet.Dialer) func(ctx context.Context, network, addr string) (gonet.Conn, error) {
 	return func(ctx context.Context, network, addr string) (gonet.Conn, error) {
@@ -386,20 +388,11 @@ func safeDialContext(dialer *gonet.Dialer) func(ctx context.Context, network, ad
 	}
 }
 
-// NewOptimizedTransport creates a pooled HTTP/1.1 + HTTP/2 transport tuned for
-// high-throughput cloud storage API and streaming workloads, with tighter pool
-// and buffer footprints on low-RAM hosts (<= 512 MiB).
+// NewOptimizedTransport creates a pooled HTTP/1.1 + HTTP/2 transport whose idle
+// connection budget, per-host pool cap, idle timeout, and socket buffer sizes
+// scale continuously with the active runtime profile.
 func NewOptimizedTransport(insecureSkipVerify bool) *http.Transport {
-	maxIdleConns := 256
-	maxIdleConnsPerHost := 32
-	idleConnTimeout := 90 * time.Second
-	bufSize := 64 * 1024
-	if total := conf.GetEffectiveMemoryTotal(); total > 0 && total <= lowMemoryTransportThreshold {
-		maxIdleConns = 32
-		maxIdleConnsPerHost = 8
-		idleConnTimeout = 30 * time.Second
-		bufSize = 16 * 1024
-	}
+	p := conf.ActiveRuntimeProfile()
 	dialer := &gonet.Dialer{
 		Timeout:   30 * time.Second,
 		KeepAlive: 30 * time.Second,
@@ -408,13 +401,13 @@ func NewOptimizedTransport(insecureSkipVerify bool) *http.Transport {
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           safeDialContext(dialer),
 		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          maxIdleConns,
-		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
-		IdleConnTimeout:       idleConnTimeout,
+		MaxIdleConns:          p.HTTPMaxIdleConns,
+		MaxIdleConnsPerHost:   p.HTTPMaxIdleConnsPerHost,
+		IdleConnTimeout:       p.IdleResourceTTL,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
-		ReadBufferSize:        bufSize,
-		WriteBufferSize:       bufSize,
+		ReadBufferSize:        p.HTTPBufferSize,
+		WriteBufferSize:       p.HTTPBufferSize,
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: insecureSkipVerify},
 	}
 

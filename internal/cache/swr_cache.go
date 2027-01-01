@@ -2,11 +2,13 @@ package cache
 
 import (
 	"context"
+	"math/bits"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/pkg/singleflight"
 )
 
@@ -41,7 +43,8 @@ type TTLPolicy struct {
 	RefreshTimeout time.Duration
 }
 
-// DefaultTTLPolicy returns conservative defaults tailored per operation type.
+// DefaultTTLPolicy returns conservative defaults tailored per operation type,
+// scaling loader concurrency from the active runtime profile.
 func DefaultTTLPolicy() TTLPolicy {
 	return TTLPolicy{
 		ListTTL:        5 * time.Minute,
@@ -51,7 +54,7 @@ func DefaultTTLPolicy() TTLPolicy {
 		LinkTTL:        30 * time.Minute,
 		LinkStaleTTL:   5 * time.Minute,
 		DeleteTTL:      60 * time.Second,
-		MaxConcurrency: 16,
+		MaxConcurrency: conf.ActiveRuntimeProfile().CacheConcurrency,
 		RefreshTimeout: 30 * time.Second,
 	}
 }
@@ -186,6 +189,7 @@ func (c *SWRCache[T]) evictOneSampledLocked() {
 		victimKey   string
 		victimStale time.Time
 		sampled     int
+		sampleLimit = max(4, bits.Len(uint(len(c.entries)))*2)
 	)
 	for k, entry := range c.entries {
 		if sampled == 0 || entry.staleUntil.Before(victimStale) {
@@ -193,7 +197,7 @@ func (c *SWRCache[T]) evictOneSampledLocked() {
 			victimStale = entry.staleUntil
 		}
 		sampled++
-		if sampled >= 32 {
+		if sampled >= sampleLimit {
 			break
 		}
 	}

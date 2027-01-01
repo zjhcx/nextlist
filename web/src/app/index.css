@@ -369,12 +369,12 @@ body .solid-contextmenu__submenu--is-open {
 }
 #root .grid-item {
   content-visibility: auto;
-  contain-intrinsic-size: auto 130px;
+  contain-intrinsic-size: auto var(--grid-item-intrinsic-height, 124px);
   contain: layout style;
 }
 #root .image-item {
   content-visibility: auto;
-  contain-intrinsic-size: auto 166px;
+  contain-intrinsic-size: auto var(--image-item-intrinsic-height, 166px);
   contain: layout style;
 }
 @media (hover: hover) {

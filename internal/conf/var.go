@@ -89,14 +89,20 @@ var (
 	effectiveMemoryTotal atomic.Uint64
 )
 
-// SetEffectiveMemoryTotal stores the detected host/cgroup memory ceiling in bytes.
+// SetEffectiveMemoryTotal overrides the effective memory ceiling (0 clears the
+// override and re-detects from the live host/cgroup environment) and refreshes
+// the active RuntimeProfile.
 func SetEffectiveMemoryTotal(bytes uint64) {
 	effectiveMemoryTotal.Store(bytes)
+	RefreshRuntimeProfile()
 }
 
-// GetEffectiveMemoryTotal returns the detected host/cgroup memory ceiling in bytes (0 if unknown).
+// GetEffectiveMemoryTotal returns the detected or overridden effective memory ceiling in bytes.
 func GetEffectiveMemoryTotal() uint64 {
-	return effectiveMemoryTotal.Load()
+	if v := effectiveMemoryTotal.Load(); v > 0 {
+		return v
+	}
+	return ActiveRuntimeProfile().EffectiveMemory
 }
 
 var (

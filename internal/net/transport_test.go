@@ -55,17 +55,30 @@ func TestSafeTransportLiteralIP(t *testing.T) {
 	}
 }
 
-func TestNewOptimizedTransportLowMemory(t *testing.T) {
+func TestNewOptimizedTransportScalesWithMemory(t *testing.T) {
 	prev := conf.GetEffectiveMemoryTotal()
 	t.Cleanup(func() { conf.SetEffectiveMemoryTotal(prev) })
-	conf.SetEffectiveMemoryTotal(256 << 20)
 
-	tr := NewOptimizedTransport(false)
-	if tr.MaxIdleConns != 32 || tr.MaxIdleConnsPerHost != 8 {
-		t.Fatalf("idle conns = %d/%d, want 32/8", tr.MaxIdleConns, tr.MaxIdleConnsPerHost)
+	conf.SetEffectiveMemoryTotal(128 << 20)
+	tr128 := NewOptimizedTransport(false)
+
+	conf.SetEffectiveMemoryTotal(1024 << 20)
+	tr1024 := NewOptimizedTransport(false)
+
+	conf.SetEffectiveMemoryTotal(8192 << 20)
+	tr8192 := NewOptimizedTransport(false)
+
+	if !(tr128.MaxIdleConns < tr1024.MaxIdleConns && tr1024.MaxIdleConns <= tr8192.MaxIdleConns) {
+		t.Fatalf("MaxIdleConns did not scale with memory: 128M=%d 1G=%d 8G=%d",
+			tr128.MaxIdleConns, tr1024.MaxIdleConns, tr8192.MaxIdleConns)
 	}
-	if tr.ReadBufferSize != 16*1024 || tr.WriteBufferSize != 16*1024 {
-		t.Fatalf("buffers = %d/%d, want 16384/16384", tr.ReadBufferSize, tr.WriteBufferSize)
+	if !(tr128.MaxIdleConnsPerHost <= tr1024.MaxIdleConnsPerHost && tr1024.MaxIdleConnsPerHost <= tr8192.MaxIdleConnsPerHost) {
+		t.Fatalf("MaxIdleConnsPerHost did not scale with memory: 128M=%d 1G=%d 8G=%d",
+			tr128.MaxIdleConnsPerHost, tr1024.MaxIdleConnsPerHost, tr8192.MaxIdleConnsPerHost)
+	}
+	if !(tr128.ReadBufferSize < tr1024.ReadBufferSize && tr1024.ReadBufferSize <= tr8192.ReadBufferSize) {
+		t.Fatalf("ReadBufferSize did not scale with memory: 128M=%d 1G=%d 8G=%d",
+			tr128.ReadBufferSize, tr1024.ReadBufferSize, tr8192.ReadBufferSize)
 	}
 }
 
@@ -78,7 +91,8 @@ func TestSafeDialContextBlocksMetadataIP(t *testing.T) {
 }
 
 func TestRequestHttpCapsErrorBody(t *testing.T) {
-	big := strings.Repeat("x", 128*1024)
+	errCap := int(conf.ActiveRuntimeProfile().MaxErrorBodyBytes)
+	big := strings.Repeat("x", errCap*2+4096)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(big))
@@ -89,7 +103,7 @@ func TestRequestHttpCapsErrorBody(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for HTTP 500")
 	}
-	if len(err.Error()) > 65*1024 {
-		t.Fatalf("error body was not capped: len=%d", len(err.Error()))
+	if len(err.Error()) > errCap+1024 {
+		t.Fatalf("error body was not capped to profile MaxErrorBodyBytes (%d): len=%d", errCap, len(err.Error()))
 	}
 }
