@@ -89,9 +89,13 @@ func parseIPTC(data []byte, extra map[string]any) {
 func extractIPTCCopyright(data []byte) string {
 	pos := 0
 	for pos+5 <= len(data) {
-		if data[pos] != iptcTagMarker {
-			pos++
-			continue
+		idx := bytes.IndexByte(data[pos:], iptcTagMarker)
+		if idx < 0 {
+			break
+		}
+		pos += idx
+		if pos+5 > len(data) {
+			break
 		}
 		record := data[pos+1]
 		dataset := data[pos+2]

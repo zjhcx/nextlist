@@ -65,6 +65,22 @@ func parseXMP(data []byte, extra map[string]any) {
 	setCopyrightIfEmpty(extra, extractXMPCopyright(data))
 }
 
+var (
+	xmpMetaOpen       = []byte("<x:xmpmeta")
+	xmpMetaClose      = []byte("</x:xmpmeta>")
+	xmpRDFOpen        = []byte("<rdf:RDF")
+	xmpRDFClose       = []byte("</rdf:RDF>")
+	xmpHintRights     = []byte("rights")
+	xmpHintCopyright  = []byte("Copyright")
+	xmpHintUsageTerms = []byte("UsageTerms")
+)
+
+func hasXMPCopyrightHint(packet []byte) bool {
+	return bytes.Contains(packet, xmpHintRights) ||
+		bytes.Contains(packet, xmpHintCopyright) ||
+		bytes.Contains(packet, xmpHintUsageTerms)
+}
+
 // extractXMPCopyright parses an XMP/RDF XML packet (or locates one inside a
 // larger container buffer) and returns the best copyright string found using
 // the priority order: dc:rights > tiff:Copyright > xmpRights:UsageTerms.
@@ -75,6 +91,9 @@ func extractXMPCopyright(data []byte) string {
 	}
 	if len(packet) > xmpMaxBytes {
 		packet = packet[:xmpMaxBytes]
+	}
+	if !hasXMPCopyrightHint(packet) {
+		return ""
 	}
 
 	var (
@@ -87,6 +106,7 @@ func extractXMPCopyright(data []byte) string {
 		inLI         bool
 		liIsDefault  bool
 		textBuf      strings.Builder
+		br           bytes.Reader
 	)
 
 	record := func(field int, val string, isDefault bool) {
@@ -100,7 +120,8 @@ func extractXMPCopyright(data []byte) string {
 		}
 	}
 
-	dec := xml.NewDecoder(bytes.NewReader(packet))
+	br.Reset(packet)
+	dec := xml.NewDecoder(&br)
 	dec.Strict = false
 
 	for {
@@ -118,6 +139,9 @@ func extractXMPCopyright(data []byte) string {
 			for _, attr := range t.Attr {
 				if f := matchXMPCopyrightField(attr.Name); f != xmpFieldNone {
 					record(f, attr.Value, true)
+					if dcRights.defaultVal != "" {
+						return dcRights.defaultVal
+					}
 				}
 			}
 
@@ -160,11 +184,17 @@ func extractXMPCopyright(data []byte) string {
 				inLI = false
 				liIsDefault = false
 				textBuf.Reset()
+				if dcRights.defaultVal != "" {
+					return dcRights.defaultVal
+				}
 			}
 			fieldDepth--
 			if fieldDepth == 0 {
 				if txt := textBuf.String(); txt != "" {
 					record(currentField, txt, true)
+					if dcRights.defaultVal != "" {
+						return dcRights.defaultVal
+					}
 				}
 				currentField = xmpFieldNone
 				textBuf.Reset()
@@ -182,17 +212,17 @@ func extractXMPCopyright(data []byte) string {
 }
 
 func extractXMPPacket(data []byte) []byte {
-	if start := bytes.Index(data, []byte("<x:xmpmeta")); start >= 0 {
+	if start := bytes.Index(data, xmpMetaOpen); start >= 0 {
 		rest := data[start:]
-		if end := bytes.Index(rest, []byte("</x:xmpmeta>")); end >= 0 {
-			return rest[:end+len("</x:xmpmeta>")]
+		if end := bytes.Index(rest, xmpMetaClose); end >= 0 {
+			return rest[:end+len(xmpMetaClose)]
 		}
 		return rest
 	}
-	if start := bytes.Index(data, []byte("<rdf:RDF")); start >= 0 {
+	if start := bytes.Index(data, xmpRDFOpen); start >= 0 {
 		rest := data[start:]
-		if end := bytes.Index(rest, []byte("</rdf:RDF>")); end >= 0 {
-			return rest[:end+len("</rdf:RDF>")]
+		if end := bytes.Index(rest, xmpRDFClose); end >= 0 {
+			return rest[:end+len(xmpRDFClose)]
 		}
 		return rest
 	}

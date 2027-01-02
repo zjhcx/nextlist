@@ -98,20 +98,20 @@ func parseJPEGMetadata(data []byte, info *model.FileInfo, extra map[string]any) 
 	}
 }
 
+var webpXMPChunkID = []byte("XMP ")
+
 func parseWebPXMP(data []byte, extra map[string]any) {
 	pos := 12
 	for pos+8 <= len(data) {
-		chunkID := string(data[pos : pos+4])
 		size := int(binary.LittleEndian.Uint32(data[pos+4 : pos+8]))
-		pos += 8
-		if size < 0 || pos+size > len(data) {
+		if size < 0 || pos+8+size > len(data) {
 			break
 		}
-		if chunkID == "XMP " {
-			parseXMP(data[pos:pos+size], extra)
+		if bytes.Equal(data[pos:pos+4], webpXMPChunkID) {
+			parseXMP(data[pos+8:pos+8+size], extra)
 			return
 		}
-		pos += size + (size & 1)
+		pos += 8 + size + (size & 1)
 	}
 }
 

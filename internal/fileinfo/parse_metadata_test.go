@@ -226,3 +226,101 @@ func TestExtractID3Copyright(t *testing.T) {
 		assert.Equal(t, "(C) 2026 ID3v2.2", extra["copyright"])
 	})
 }
+
+func buildLargeXMPPacket(withCopyright bool) []byte {
+	var b bytes.Buffer
+	b.WriteString(`<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/">
+    <rdf:Description xmp:CreatorTool="Adobe Photoshop 26.0" photoshop:ColorMode="3">`)
+	if withCopyright {
+		b.WriteString(`
+      <dc:rights><rdf:Alt><rdf:li xml:lang="x-default">© 2026 Benchmark Studio</rdf:li></rdf:Alt></dc:rights>`)
+	}
+	b.WriteString(`
+      <photoshop:DocumentAncestors><rdf:Bag>`)
+	for i := 0; i < 120; i++ {
+		b.WriteString(`<rdf:li>xmp.did:00000000-1111-2222-3333-444444444444</rdf:li>`)
+	}
+	b.WriteString(`
+      </rdf:Bag></photoshop:DocumentAncestors>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>`)
+	return b.Bytes()
+}
+
+func BenchmarkExtractXMPCopyrightHitEarly(b *testing.B) {
+	packet := buildLargeXMPPacket(true)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = extractXMPCopyright(packet)
+	}
+}
+
+func BenchmarkExtractXMPCopyrightMiss(b *testing.B) {
+	packet := buildLargeXMPPacket(false)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = extractXMPCopyright(packet)
+	}
+}
+
+func BenchmarkExtractJPEGIPTCCopyright(b *testing.B) {
+	iptc := append(
+		buildIPTCDataset(2, 5, []byte("Title")),
+		buildIPTCDataset(2, 116, []byte("© 2026 IPTC JPEG"))...,
+	)
+	var app13 bytes.Buffer
+	app13.WriteString("Photoshop 3.0\x00")
+	app13.WriteString("8BIM")
+	_ = binary.Write(&app13, binary.BigEndian, uint16(0x0404))
+	app13.Write([]byte{0, 0})
+	_ = binary.Write(&app13, binary.BigEndian, uint32(len(iptc)))
+	app13.Write(iptc)
+	if len(iptc)%2 == 1 {
+		app13.WriteByte(0)
+	}
+	var jpeg bytes.Buffer
+	jpeg.Write([]byte{0xff, 0xd8, 0xff, 0xed})
+	_ = binary.Write(&jpeg, binary.BigEndian, uint16(2+app13.Len()))
+	jpeg.Write(app13.Bytes())
+	jpeg.Write([]byte{0xff, 0xd9})
+	data := jpeg.Bytes()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		info := &model.FileInfo{}
+		extra := map[string]any{}
+		parseJPEGMetadata(data, info, extra)
+	}
+}
+
+func BenchmarkExtractIPTCMiss(b *testing.B) {
+	data := bytes.Repeat([]byte{0x41, 0x42, 0x43, 0x44}, 1024)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = extractIPTCCopyright(data)
+	}
+}
+
+func BenchmarkExtractID3Copyright(b *testing.B) {
+	frames := append(
+		buildID3v23Frame("TIT2", "Track One"),
+		buildID3v23Frame("TCOP", "© 2026 ID3v2.3 Studio")...,
+	)
+	mp3 := append(buildID3v23Tag(frames), make([]byte, 32)...)
+	rr := &countingRangeReader{data: mp3}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		info := &model.FileInfo{Name: "track.mp3"}
+		ExtractFromRangeReader(context.Background(), rr, int64(len(mp3)), info)
+	}
+}
