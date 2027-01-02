@@ -48,6 +48,16 @@ func parseAudio(r *RangeChunkReader, ext string, info *model.FileInfo, extra map
 				if f := m.Format(); f != "" {
 					extra["tag_format"] = string(f)
 				}
+				if raw := m.Raw(); raw != nil {
+					for _, key := range []string{"TCOP", "TCR"} {
+						if s, ok := raw[key].(string); ok {
+							setCopyrightIfEmpty(extra, s)
+							if _, exists := extra["copyright"]; exists {
+								break
+							}
+						}
+					}
+				}
 			}
 		}
 	}

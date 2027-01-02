@@ -41,6 +41,7 @@ type ooxmlCoreProps struct {
 	Creator        string `xml:"creator"`
 	Keywords       string `xml:"keywords"`
 	Description    string `xml:"description"`
+	Rights         string `xml:"rights"`
 	LastModifiedBy string `xml:"lastModifiedBy"`
 	Revision       string `xml:"revision"`
 	Created        string `xml:"created"`
@@ -94,6 +95,9 @@ func parseOOXML(r *RangeChunkReader, ext string, info *model.FileInfo, extra map
 			}
 			if core.Keywords != "" {
 				extra["keywords"] = strings.TrimSpace(core.Keywords)
+			}
+			if core.Rights != "" {
+				setCopyrightIfEmpty(extra, core.Rights)
 			}
 			if core.LastModifiedBy != "" {
 				extra["last_modified_by"] = strings.TrimSpace(core.LastModifiedBy)
@@ -156,6 +160,7 @@ type odfMetaDoc struct {
 		Subject      string `xml:"subject"`
 		Creator      string `xml:"creator"`
 		InitialCreat string `xml:"initial-creator"`
+		Rights       string `xml:"rights"`
 		CreationDate string `xml:"creation-date"`
 		Date         string `xml:"date"`
 		Generator    string `xml:"generator"`
@@ -197,6 +202,9 @@ func parseODF(r *RangeChunkReader, info *model.FileInfo, extra map[string]any) e
 			info.Description = strings.TrimSpace(m.Description)
 		} else if m.Subject != "" {
 			info.Description = strings.TrimSpace(m.Subject)
+		}
+		if m.Rights != "" {
+			setCopyrightIfEmpty(extra, m.Rights)
 		}
 		if m.Generator != "" {
 			extra["generator"] = strings.TrimSpace(m.Generator)
@@ -296,6 +304,8 @@ func parsePDF(r *RangeChunkReader, info *model.FileInfo, extra map[string]any) {
 	if maxCount > 0 {
 		info.PageCount = maxCount
 	}
+
+	parseXMP(combined, extra)
 }
 
 func extractPDFInfoField(data []byte, key string) string {
