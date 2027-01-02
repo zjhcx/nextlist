@@ -11,6 +11,7 @@ const (
 	xmpMaxBytes = 512 * 1024
 
 	nsDC        = "http://purl.org/dc/elements/1.1/"
+	nsDCTerms   = "http://purl.org/dc/terms/"
 	nsTIFF      = "http://ns.adobe.com/tiff/1.0/"
 	nsXMPRights = "http://ns.adobe.com/xap/1.0/rights/"
 	nsRDF       = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
@@ -61,9 +62,7 @@ func parseXMP(data []byte, extra map[string]any) {
 	if existing, ok := extra["copyright"].(string); ok && strings.TrimSpace(existing) != "" {
 		return
 	}
-	if copyright := extractXMPCopyright(data); copyright != "" {
-		extra["copyright"] = copyright
-	}
+	setCopyrightIfEmpty(extra, extractXMPCopyright(data))
 }
 
 // extractXMPCopyright parses an XMP/RDF XML packet (or locates one inside a
@@ -206,7 +205,7 @@ func extractXMPPacket(data []byte) []byte {
 
 func matchXMPCopyrightField(name xml.Name) int {
 	switch {
-	case isXMPElement(name, nsDC, "dc", "rights"):
+	case isXMPElement(name, nsDC, "dc", "rights"), isXMPElement(name, nsDCTerms, "dcterms", "rights"):
 		return xmpFieldDCRights
 	case isXMPElement(name, nsTIFF, "tiff", "Copyright"):
 		return xmpFieldTIFFCopyright

@@ -59,6 +59,7 @@ var (
 func parseJPEGMetadata(data []byte, info *model.FileInfo, extra map[string]any) {
 	exifParsed := false
 	xmpParsed := false
+	iptcParsed := false
 	i := 2
 	for i+4 <= len(data) {
 		if data[i] != 0xff {
@@ -77,8 +78,8 @@ func parseJPEGMetadata(data []byte, info *model.FileInfo, extra map[string]any) 
 		if segLen < 2 || i+2+segLen > len(data) {
 			break
 		}
+		payload := data[i+4 : i+2+segLen]
 		if marker == 0xe1 && segLen > 8 {
-			payload := data[i+4 : i+2+segLen]
 			if !exifParsed && bytes.HasPrefix(payload, jpegExifHeader) {
 				parseTIFFEXIF(payload[len(jpegExifHeader):], info, extra)
 				exifParsed = true
@@ -86,9 +87,12 @@ func parseJPEGMetadata(data []byte, info *model.FileInfo, extra map[string]any) 
 				parseXMP(payload[len(jpegXMPHeader):], extra)
 				xmpParsed = true
 			}
-			if exifParsed && xmpParsed {
-				return
-			}
+		} else if marker == 0xed && segLen > len(photoshopHeader)+2 && !iptcParsed {
+			parsePhotoshopIPTC(payload, extra)
+			iptcParsed = true
+		}
+		if exifParsed && xmpParsed && iptcParsed {
+			return
 		}
 		i += 2 + segLen
 	}
@@ -195,6 +199,23 @@ func parseIFD(tiff []byte, bo binary.ByteOrder, offset int, info *model.FileInfo
 		case 0x8298: // Copyright
 			if s := readTIFFASCII(tiff, bo, typ, count, valBytes); s != "" {
 				extra["copyright"] = s
+			}
+		case 0x83bb: // IPTC-NAA
+			if (typ == 1 || typ == 4 || typ == 7) && count > 0 {
+				byteCount := int(count)
+				if typ == 4 {
+					byteCount = int(count) * 4
+				}
+				if byteCount > 0 && byteCount <= xmpMaxBytes {
+					if byteCount <= 4 {
+						parseIPTC(valBytes[:byteCount], extra)
+					} else {
+						off := int(bo.Uint32(valBytes))
+						if off >= 0 && off+byteCount <= len(tiff) {
+							parseIPTC(tiff[off:off+byteCount], extra)
+						}
+					}
+				}
 			}
 		case 0x8769: // ExifIFD pointer
 			subOff := int(bo.Uint32(valBytes))
