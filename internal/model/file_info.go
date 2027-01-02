@@ -18,7 +18,7 @@ const (
 
 	// FileInfoParserVersion is incremented whenever metadata extraction changes
 	// materially so stale persisted rows are automatically re-parsed.
-	FileInfoParserVersion = 1
+	FileInfoParserVersion = 2
 )
 
 // FileInfo stores extracted file metadata with indexed columns for fast querying.

@@ -296,6 +296,8 @@ func parsePDF(r *RangeChunkReader, info *model.FileInfo, extra map[string]any) {
 	if maxCount > 0 {
 		info.PageCount = maxCount
 	}
+
+	parseXMP(combined, extra)
 }
 
 func extractPDFInfoField(data []byte, key string) string {

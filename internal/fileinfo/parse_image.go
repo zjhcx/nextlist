@@ -32,7 +32,7 @@ func parseImage(r *RangeChunkReader, ext string, info *model.FileInfo, extra map
 		}
 	}
 
-	// Read a bounded header slice for container metadata (EXIF / PNG text chunks).
+	// Read a bounded header slice for container metadata (EXIF / XMP / PNG text chunks).
 	headLen := min(r.Size(), 256*1024)
 	head, err := r.ReadSlice(0, headLen)
 	if err != nil || len(head) < 8 {
@@ -41,15 +41,24 @@ func parseImage(r *RangeChunkReader, ext string, info *model.FileInfo, extra map
 
 	switch {
 	case bytes.HasPrefix(head, []byte{0xff, 0xd8}):
-		parseJPEGEXIF(head, info, extra)
+		parseJPEGMetadata(head, info, extra)
 	case bytes.HasPrefix(head, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}):
 		parsePNGTextChunks(head, info, extra)
 	case bytes.HasPrefix(head, []byte{'I', 'I', 0x2a, 0x00}) || bytes.HasPrefix(head, []byte{'M', 'M', 0x00, 0x2a}):
 		parseTIFFEXIF(head, info, extra)
+	case len(head) >= 12 && string(head[0:4]) == "RIFF" && string(head[8:12]) == "WEBP":
+		parseWebPXMP(head, extra)
 	}
 }
 
-func parseJPEGEXIF(data []byte, info *model.FileInfo, extra map[string]any) {
+var (
+	jpegExifHeader = []byte("Exif\x00\x00")
+	jpegXMPHeader  = []byte("http://ns.adobe.com/xap/1.0/\x00")
+)
+
+func parseJPEGMetadata(data []byte, info *model.FileInfo, extra map[string]any) {
+	exifParsed := false
+	xmpParsed := false
 	i := 2
 	for i+4 <= len(data) {
 		if data[i] != 0xff {
@@ -70,12 +79,35 @@ func parseJPEGEXIF(data []byte, info *model.FileInfo, extra map[string]any) {
 		}
 		if marker == 0xe1 && segLen > 8 {
 			payload := data[i+4 : i+2+segLen]
-			if bytes.HasPrefix(payload, []byte("Exif\x00\x00")) {
-				parseTIFFEXIF(payload[6:], info, extra)
+			if !exifParsed && bytes.HasPrefix(payload, jpegExifHeader) {
+				parseTIFFEXIF(payload[len(jpegExifHeader):], info, extra)
+				exifParsed = true
+			} else if !xmpParsed && bytes.HasPrefix(payload, jpegXMPHeader) {
+				parseXMP(payload[len(jpegXMPHeader):], extra)
+				xmpParsed = true
+			}
+			if exifParsed && xmpParsed {
 				return
 			}
 		}
 		i += 2 + segLen
+	}
+}
+
+func parseWebPXMP(data []byte, extra map[string]any) {
+	pos := 12
+	for pos+8 <= len(data) {
+		chunkID := string(data[pos : pos+4])
+		size := int(binary.LittleEndian.Uint32(data[pos+4 : pos+8]))
+		pos += 8
+		if size < 0 || pos+size > len(data) {
+			break
+		}
+		if chunkID == "XMP " {
+			parseXMP(data[pos:pos+size], extra)
+			return
+		}
+		pos += size + (size & 1)
 	}
 }
 
@@ -148,6 +180,17 @@ func parseIFD(tiff []byte, bo binary.ByteOrder, offset int, info *model.FileInfo
 		case 0x013b: // Artist / Author
 			if s := readTIFFASCII(tiff, bo, typ, count, valBytes); s != "" && info.Author == "" {
 				info.Author = s
+			}
+		case 0x02bc: // XMLPacket (XMP)
+			if (typ == 1 || typ == 7) && count > 0 && count <= xmpMaxBytes {
+				if count <= 4 {
+					parseXMP(valBytes[:count], extra)
+				} else {
+					off := int(bo.Uint32(valBytes))
+					if off >= 0 && off+int(count) <= len(tiff) {
+						parseXMP(tiff[off:off+int(count)], extra)
+					}
+				}
 			}
 		case 0x8298: // Copyright
 			if s := readTIFFASCII(tiff, bo, typ, count, valBytes); s != "" {
@@ -287,6 +330,10 @@ func parsePNGTextChunks(data []byte, info *model.FileInfo, extra map[string]any)
 				}
 				if idx := bytes.IndexByte(valRaw, 0); idx >= 0 {
 					valRaw = valRaw[idx+1:]
+				}
+				if strings.EqualFold(key, "XML:com.adobe.xmp") {
+					parseXMP(valRaw, extra)
+					continue
 				}
 			}
 			val := strings.TrimSpace(string(valRaw))
